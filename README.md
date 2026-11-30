@@ -3,6 +3,7 @@
 Static craft calculator for Lineage 2 Chronicle 1 (Harbingers of War).
 
 - Search any craftable item and see its full material tree.
+- Catalog of all craftable weapons, armor, jewelry, arrows, shots and materials with filters by type, sub-type and grade, plus per-unit craft cost.
 - Two cost columns: **Skup** (buying materials through buy orders at *MAX Buy*) and **Kupno** (buying directly from the market at *MIN Sell*).
 - NPC shop column: the item's standard (default) price, plus a per-item "available in shop" toggle so the calculator can buy it from the NPC when cheaper.
 - Intermediate materials are crafted or bought automatically (whichever is cheaper) or forced per item.

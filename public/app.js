@@ -239,7 +239,7 @@
         ${iconHtml(prod, "lg")}
         <div>
           <h2>${esc(prod.name)} ${gradeHtml(prod.grade)}</h2>
-          <div class="info">${esc(recipe.name)} · Create Item lvl ${recipe.level} · ${recipe.mp} MP · wynik ${recipe.productQty} szt.</div>
+          <div class="info">${prod.cat ? `${esc(CAT_LABEL[prod.cat] || "")}${prod.sub && SUB_LABEL[prod.sub] !== CAT_LABEL[prod.cat] ? " · " + esc(typeLabel(prod)) : ""}${prod.stats ? " · " + statsHtml(prod) : ""}<br>` : ""}${esc(recipe.name)} · Create Item lvl ${recipe.level} · ${recipe.mp} MP · wynik ${recipe.productQty} szt.</div>
         </div>
       </div>
 
@@ -443,6 +443,135 @@
     </table>`;
   }
 
+  // ---------- catalog ----------
+  const CAT_LABEL = {
+    weapon: "Broń", armor: "Zbroja", jewelry: "Biżuteria", arrow: "Strzały",
+    shots: "Shoty", material: "Materiały", other: "Inne",
+  };
+  const SUB_LABEL = {
+    "sword-1h": "Miecz 1H", "sword-2h": "Miecz 2H", "blunt-1h": "Obuch 1H", "blunt-2h": "Obuch 2H",
+    dagger: "Sztylet", bow: "Łuk", pole: "Broń drzewcowa", dualfist: "Pięści", etc: "Magiczna (księga, czaszka…)",
+    "chest-heavy": "Góra — heavy", "legs-heavy": "Dół — heavy", "onepiece-heavy": "Full — heavy",
+    "chest-light": "Góra — light", "legs-light": "Dół — light", "onepiece-light": "Full — light",
+    "chest-magic": "Góra — robe", "legs-magic": "Dół — robe", "onepiece-magic": "Full — robe",
+    helmet: "Hełm", gloves: "Rękawice", boots: "Buty", shield: "Tarcza",
+    necklace: "Naszyjnik", earring: "Kolczyk", ring: "Pierścień",
+    arrow: "Strzały", soulshot: "Soulshot", spiritshot: "Spiritshot", material: "Materiał",
+    etcitem: "Inne", questitem: "Quest item",
+  };
+  const GRADES = ["none", "d", "c", "b", "a", "s"];
+  const GRADE_LABEL = { none: "NG", d: "D", c: "C", b: "B", a: "A", s: "S" };
+  const typeLabel = (it) => (it?.sub ? SUB_LABEL[it.sub] || it.sub : CAT_LABEL[it?.cat] || "");
+  function statsHtml(it) {
+    const s = it?.stats;
+    if (!s) return "";
+    const parts = [];
+    if (s.patk) parts.push(`P.Atk <b>${s.patk}</b>`);
+    if (s.matk && it.cat === "weapon") parts.push(`M.Atk <b>${s.matk}</b>`);
+    if (s.pdef) parts.push(`P.Def <b>${s.pdef}</b>`);
+    if (s.mdef) parts.push(`M.Def <b>${s.mdef}</b>`);
+    return parts.join(" · ");
+  }
+
+  const catalog = Object.assign({ cat: "", grade: "", sub: "", sort: "grade", q: "" }, load("l2c1craft.catalog.v1", {}));
+
+  /** Cost of one finished product from a recipe (with success rate), in column col. */
+  function craftCost(recipe, col, memo) {
+    let sum = 0, missing = 0;
+    for (const ing of recipe.ingredients) {
+      if (!includeIngredient(ing.id)) continue;
+      const r = evalItem(ing.id, col, memo);
+      sum += r.unit * ing.qty;
+      missing += r.missing;
+    }
+    return { unit: sum / recipe.productQty / (recipe.rate / 100), missing };
+  }
+
+  function catalogRows() {
+    const memo = new Map();
+    const rows = [];
+    for (const [pid, list] of state.byProduct) {
+      const it = state.items[pid];
+      if (!it) continue;
+      const cost = {};
+      for (const col of COLS) {
+        let best = null;
+        for (const r of list) {
+          const c = craftCost(r, col, memo);
+          if (!best || c.unit < best.unit) best = { ...c, recipe: r };
+        }
+        cost[col] = best;
+      }
+      const best = list.reduce((a, b) => (b.rate > a.rate ? b : a));
+      rows.push({
+        it, pid, cost, recipe: cost.sell.recipe || best,
+        grade: it.grade || "none", cat: it.cat || "other", sub: it.sub || "",
+        level: Math.min(...list.map((r) => r.level)),
+        rates: [...new Set(list.map((r) => r.rate))].sort((a, b) => a - b),
+        market: marketPrice(pid, "sell"),
+        shop: shopPrice(pid),
+      });
+    }
+    return rows;
+  }
+
+  function renderCatalog() {
+    const all = catalogRows();
+    const q = norm(catalog.q || "");
+    const byCat = all.filter((r) => !catalog.cat || r.cat === catalog.cat);
+    const byGrade = byCat.filter((r) => !catalog.grade || r.grade === catalog.grade);
+    // sub-type options depend on chosen category and grade
+    const subs = [...new Set(byGrade.map((r) => r.sub).filter(Boolean))]
+      .sort((a, b) => (SUB_LABEL[a] || a).localeCompare(SUB_LABEL[b] || b));
+    if (catalog.sub && !subs.includes(catalog.sub)) catalog.sub = "";
+    $("#sub-filter").innerHTML = `<option value="">wszystkie</option>` +
+      subs.map((s) => `<option value="${esc(s)}" ${s === catalog.sub ? "selected" : ""}>${esc(SUB_LABEL[s] || s)} (${byGrade.filter((r) => r.sub === s).length})</option>`).join("");
+
+    const cats = ["", ...Object.keys(CAT_LABEL)].filter((c) => !c || all.some((r) => r.cat === c));
+    $("#cat-chips").innerHTML = cats.map((c) =>
+      `<button class="chip-btn ${catalog.cat === c ? "active" : ""}" data-cat="${c}">${c ? CAT_LABEL[c] : "Wszystko"}<span class="cnt">${c ? all.filter((r) => r.cat === c).length : all.length}</span></button>`).join("");
+    $("#grade-chips").innerHTML = ["", ...GRADES].filter((g) => !g || byCat.some((r) => r.grade === g)).map((g) =>
+      `<button class="chip-btn ${catalog.grade === g ? "active" : ""}" data-grade="${g}">${g ? GRADE_LABEL[g] : "Każdy grade"}<span class="cnt">${g ? byCat.filter((r) => r.grade === g).length : byCat.length}</span></button>`).join("");
+
+    const rows = byGrade
+      .filter((r) => !catalog.sub || r.sub === catalog.sub)
+      .filter((r) => !q || norm(r.it.name).includes(q));
+    const gi = (g) => GRADES.indexOf(g);
+    const profit = (r) => (r.market != null ? r.market - r.cost.sell.unit : -Infinity);
+    const sorters = {
+      name: (a, b) => a.it.name.localeCompare(b.it.name),
+      grade: (a, b) => gi(a.grade) - gi(b.grade) || a.level - b.level || (SUB_LABEL[a.sub] || "").localeCompare(SUB_LABEL[b.sub] || "") || a.it.name.localeCompare(b.it.name),
+      buy: (a, b) => a.cost.buy.unit - b.cost.buy.unit,
+      sell: (a, b) => a.cost.sell.unit - b.cost.sell.unit,
+      shop: (a, b) => (b.shop || 0) - (a.shop || 0),
+      profit: (a, b) => profit(b) - profit(a),
+    };
+    rows.sort(sorters[catalog.sort] || sorters.grade);
+    $("#catalog-meta").textContent = `${rows.length} z ${all.length} itemów · koszt liczony dla najtańszego wariantu receptury, z uwzględnieniem szansy`;
+
+    const costCell = (c, cls) => `<td class="num ${cls}">${fmt(c.unit)}${c.missing ? '<span class="missing" title="brak ceny części składników">*</span>' : ""}</td>`;
+    $("#catalog-table tbody").innerHTML = rows.map((r) => `<tr data-open="${r.recipe.id}">
+        <td><div class="tree-name">${iconHtml(r.it)}<span>${esc(r.it.name)}</span> ${gradeHtml(r.grade)}</div></td>
+        <td class="type-label">${esc(typeLabel(r.it))}</td>
+        <td class="stats">${statsHtml(r.it)}</td>
+        <td class="num">${r.level}</td>
+        <td class="num muted">${r.rates.map((x) => x + "%").join(" / ")}</td>
+        ${costCell(r.cost.buy, "c-buy")}
+        ${costCell(r.cost.sell, "c-sell")}
+        <td class="num c-shop">${fmt(r.shop)}</td>
+        <td class="num">${r.market != null ? fmt(r.market) : '<span class="muted">—</span>'}</td>
+      </tr>`).join("") || `<tr><td colspan="9" class="muted">Brak itemów dla wybranych filtrów.</td></tr>`;
+    save("l2c1craft.catalog.v1", catalog);
+  }
+
+  function showView(view) {
+    document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
+    for (const v of ["calc", "catalog", "prices"]) $("#view-" + v).classList.toggle("hidden", v !== view);
+    if (view === "prices") renderPrices();
+    else if (view === "catalog") renderCatalog();
+    else renderDetail();
+  }
+
   // ---------- prices view ----------
   function renderPrices() {
     const q = norm($("#price-search").value || "");
@@ -485,6 +614,7 @@
   function rerender() {
     renderDetail();
     if (!$("#view-prices").classList.contains("hidden")) renderPrices();
+    if (!$("#view-catalog").classList.contains("hidden")) renderCatalog();
   }
   function bind() {
     const search = $("#search");
@@ -514,14 +644,12 @@
 
     document.addEventListener("click", (e) => {
       const t = e.target;
-      if (t.closest(".tab")) {
-        const view = t.closest(".tab").dataset.view;
-        document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
-        $("#view-calc").classList.toggle("hidden", view !== "calc");
-        $("#view-prices").classList.toggle("hidden", view !== "prices");
-        if (view === "prices") renderPrices(); else renderDetail();
-        return;
-      }
+      if (t.closest(".tab")) { showView(t.closest(".tab").dataset.view); return; }
+      const chip = t.closest(".chip-btn");
+      if (chip && chip.dataset.cat != null) { catalog.cat = chip.dataset.cat; catalog.sub = ""; renderCatalog(); return; }
+      if (chip && chip.dataset.grade != null) { catalog.grade = chip.dataset.grade; renderCatalog(); return; }
+      const openRow = t.closest("tr[data-open]");
+      if (openRow) { showView("calc"); pick(openRow.dataset.open); window.scrollTo({ top: 0 }); return; }
       if (t.dataset.recipe) { pick(t.dataset.recipe); return; }
       const prodBtn = t.closest("[data-product]");
       if (prodBtn) { pickProduct(prodBtn.dataset.product); window.scrollTo({ top: 0, behavior: "smooth" }); return; }
@@ -575,6 +703,11 @@
       }
     });
     $("#price-search").addEventListener("input", renderPrices);
+    $("#catalog-search").value = catalog.q || "";
+    $("#catalog-search").addEventListener("input", (e) => { catalog.q = e.target.value; renderCatalog(); });
+    $("#sub-filter").addEventListener("change", (e) => { catalog.sub = e.target.value; renderCatalog(); });
+    $("#catalog-sort").value = catalog.sort;
+    $("#catalog-sort").addEventListener("change", (e) => { catalog.sort = e.target.value; renderCatalog(); });
   }
 
   // ---------- init ----------

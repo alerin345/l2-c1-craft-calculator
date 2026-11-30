@@ -179,6 +179,23 @@ table.grid { width: 100%; border-collapse: collapse; }
 .used-in button:hover { border-color: var(--gold); }
 .used-in .icon { width: 18px; height: 18px; }
 
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.chip-btn {
+  font: inherit; font-size: 13px; cursor: pointer; padding: 5px 12px; border-radius: 99px;
+  background: var(--panel); color: var(--muted); border: 1px solid var(--line);
+}
+.chip-btn:hover { color: var(--text); }
+.chip-btn.active { color: var(--gold); border-color: var(--gold); background: rgba(217,181,107,.08); }
+.chip-btn .cnt { font-size: 11px; opacity: .7; margin-left: 4px; }
+.catalog-filters { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; color: var(--muted); margin-bottom: 12px; }
+.catalog-filters .chips { margin: 0; }
+.catalog-filters label { display: flex; gap: 6px; align-items: center; }
+table.catalog tbody tr { cursor: pointer; }
+table.catalog tbody tr:hover { background: rgba(217,181,107,.05); }
+.stats { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.stats b { color: var(--text); font-weight: 600; }
+.type-label { color: var(--muted); font-size: 12px; white-space: nowrap; }
+
 .foot { text-align: center; color: var(--muted); font-size: 12px; padding: 18px; border-top: 1px solid var(--line); }
 
 @media (max-width: 700px) {

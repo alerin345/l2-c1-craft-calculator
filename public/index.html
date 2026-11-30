@@ -19,6 +19,7 @@
     </div>
     <nav class="tabs" role="tablist">
       <button class="tab active" data-view="calc" role="tab">Kalkulator</button>
+      <button class="tab" data-view="catalog" role="tab">Katalog</button>
       <button class="tab" data-view="prices" role="tab">Ceny</button>
     </nav>
   </header>
@@ -54,6 +55,44 @@
           <li><b class="c-sell">Kupno</b> — kupujesz matsy od razu z rynku po cenie <b>MIN Sell</b>.</li>
         </ul>
       </div>
+    </section>
+
+    <section id="view-catalog" class="view hidden">
+      <div class="prices-head">
+        <div>
+          <h2>Katalog craftu</h2>
+          <p class="muted" id="catalog-meta"></p>
+        </div>
+        <div class="prices-actions">
+          <input id="catalog-search" type="search" placeholder="Filtruj po nazwie…">
+        </div>
+      </div>
+      <div class="chips" id="cat-chips"></div>
+      <div class="catalog-filters">
+        <div class="chips" id="grade-chips"></div>
+        <label>Rodzaj <select id="sub-filter"></select></label>
+        <label>Sortuj
+          <select id="catalog-sort">
+            <option value="grade">grade, poziom</option>
+            <option value="name">nazwa</option>
+            <option value="buy">koszt (skup)</option>
+            <option value="sell">koszt (kupno)</option>
+            <option value="shop">cena sklepu NPC</option>
+            <option value="profit">zysk (rynek − kupno)</option>
+          </select>
+        </label>
+      </div>
+      <div class="table-scroll">
+        <table class="grid catalog" id="catalog-table">
+          <thead><tr>
+            <th>Item</th><th>Typ</th><th>Staty</th><th class="num">Lvl</th><th class="num">Szansa</th>
+            <th class="num grp-buy">Koszt / szt. (skup)</th><th class="num grp-sell">Koszt / szt. (kupno)</th>
+            <th class="num grp-shop">Sklep NPC</th><th class="num">Rynek (MIN Sell)</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="muted small">* koszt niepełny — brak ceny części składników (np. kryształów, gemstone'ów). Uzupełnij w zakładce Ceny. Kliknij wiersz, aby otworzyć kalkulator.</p>
     </section>
 
     <section id="view-prices" class="view hidden">
