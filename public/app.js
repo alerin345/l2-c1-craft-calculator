@@ -7,20 +7,26 @@
   const LS_PRICES = "l2c1craft.prices.v1";
   const LS_MODES = "l2c1craft.modes.v1";
   const LS_OPTS = "l2c1craft.opts.v1";
+  const LS_CATALOG = "l2c1craft.catalog.v2";
 
   const state = {
-    items: {},          // id -> {id,name,icon,price,grade,kind}
+    items: {},            // id -> {id,name,icon,price,grade,kind,cat,sub,stats}
     recipes: [],
+    recipeById: new Map(),
     byProduct: new Map(), // productId -> [recipe]
     usedIn: new Map(),    // itemId -> Set(productId)
-    market: {},         // id -> {buy,sell,last,change,base,alias}
+    market: {},           // id -> {buy,sell,last,change,base,alias}
     overrides: load(LS_PRICES, {}), // id -> {buy?, sell?, shop?: bool}
     modes: load(LS_MODES, {}),      // id -> "buy" | "craft"
     opts: Object.assign({ count: 1, strategy: "auto", recipeCost: false, useShop: true }, load(LS_OPTS, {})),
-    selected: null,     // recipe id
+    view: "catalog",
+    selected: null,       // recipe id
     collapsed: new Set(),
-    meta: {},
   };
+  const catalog = Object.assign(
+    { cat: "", grade: "", armor: "", sub: "", sort: "grade", q: "", onlyMarket: false, onlyComplete: false, missingOpen: true },
+    load(LS_CATALOG, {}),
+  );
 
   // ---------- utils ----------
   function load(key, def) {
@@ -35,9 +41,8 @@
     const r = digits ? Math.round(n * 10 ** digits) / 10 ** digits : Math.round(n);
     return r.toLocaleString("pl-PL", { maximumFractionDigits: digits });
   }
-  function fmtQty(q) {
-    return Number.isInteger(q) ? fmt(q) : fmt(q, 2);
-  }
+  const fmtQty = (q) => (Number.isInteger(q) ? fmt(q) : fmt(q, 2));
+  const fmtSigned = (n) => (n == null || !isFinite(n) ? "—" : (n > 0 ? "+" : "") + fmt(n));
   const iconHtml = (it, cls = "") =>
     it && it.icon ? `<img class="icon ${cls}" src="icons/${esc(it.icon)}.png" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`
       : `<span class="icon ${cls}"></span>`;
@@ -46,15 +51,59 @@
     const it = state.items[id];
     return it && (it.kind === "recipe" || /^Recipe:/i.test(it.name));
   };
+  const itemName = (id) => state.items[id]?.name || id;
+  let toastTimer;
+  function toast(msg) {
+    const el = $("#toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove("show"), 1800);
+  }
+
+  // ---------- labels ----------
+  const CAT_LABEL = {
+    weapon: "Broń", armor: "Zbroja", jewelry: "Biżuteria", arrow: "Strzały",
+    shots: "Shoty", material: "Materiały", other: "Inne",
+  };
+  const CAT_ICON = { weapon: "⚔", armor: "🛡", jewelry: "💍", arrow: "➶", shots: "✦", material: "⛏", other: "…" };
+  const SUB_LABEL = {
+    "sword-1h": "Miecz 1H", "sword-2h": "Miecz 2H", "blunt-1h": "Obuch 1H", "blunt-2h": "Obuch 2H",
+    dagger: "Sztylet", bow: "Łuk", pole: "Drzewcowa", dualfist: "Pięści", etc: "Magiczna",
+    "chest-heavy": "Góra heavy", "legs-heavy": "Dół heavy", "onepiece-heavy": "Full heavy",
+    "chest-light": "Góra light", "legs-light": "Dół light", "onepiece-light": "Full light",
+    "chest-magic": "Góra robe", "legs-magic": "Dół robe", "onepiece-magic": "Full robe",
+    helmet: "Hełm", gloves: "Rękawice", boots: "Buty", shield: "Tarcza",
+    necklace: "Naszyjnik", earring: "Kolczyk", ring: "Pierścień",
+    arrow: "Strzały", soulshot: "Soulshot", spiritshot: "Spiritshot", material: "Materiał",
+    etcitem: "Inne", questitem: "Quest item",
+  };
+  // when an armor type is chosen, show the slot only ("Góra" instead of "Góra heavy")
+  const SLOT_LABEL = { chest: "Góra", legs: "Dół", onepiece: "Full" };
+  const SUB_ORDER = Object.keys(SUB_LABEL);
+  const GRADES = ["none", "d", "c", "b", "a", "s"];
+  const GRADE_LABEL = { none: "NG", d: "D", c: "C", b: "B", a: "A", s: "S" };
+  const ARMOR_TYPES = { heavy: "Heavy", light: "Light", magic: "Robe" };
+  const armorTypeOf = (sub) => (sub && /-(heavy|light|magic)$/.exec(sub)?.[1]) || "";
+  const typeLabel = (it) => (it?.sub ? SUB_LABEL[it.sub] || it.sub : CAT_LABEL[it?.cat] || "");
+  function subLabel(sub) {
+    if (catalog.armor && armorTypeOf(sub)) return SLOT_LABEL[sub.split("-")[0]] || SUB_LABEL[sub];
+    return SUB_LABEL[sub] || sub;
+  }
+  function statsHtml(it) {
+    const s = it?.stats;
+    if (!s) return "";
+    const parts = [];
+    if (s.patk) parts.push(`P.Atk <b>${s.patk}</b>`);
+    if (s.matk && it.cat === "weapon") parts.push(`M.Atk <b>${s.matk}</b>`);
+    if (s.pdef) parts.push(`P.Def <b>${s.pdef}</b>`);
+    if (s.mdef) parts.push(`M.Def <b>${s.mdef}</b>`);
+    return parts.join(" · ");
+  }
 
   // ---------- prices ----------
-  function shopPrice(id) {
-    const p = state.items[id]?.price;
-    return p ? p : null;
-  }
-  function inShop(id) {
-    return !!state.overrides[id]?.shop;
-  }
+  const shopPrice = (id) => state.items[id]?.price || null;
+  const inShop = (id) => !!state.overrides[id]?.shop;
   function marketPrice(id, col) {
     const o = state.overrides[id];
     if (o && Object.prototype.hasOwnProperty.call(o, col)) return o[col];
@@ -75,6 +124,25 @@
     }
     return { value, source };
   }
+  function setPrice(id, col, raw) {
+    const o = Object.assign({}, state.overrides[id]);
+    const m = state.market[id];
+    const v = raw === "" || raw == null ? null : Math.max(0, Math.round(Number(raw)));
+    const base = m && m[col] != null ? m[col] : null;
+    if (v === base) delete o[col]; else o[col] = v;
+    if (Object.keys(o).length) state.overrides[id] = o; else delete state.overrides[id];
+    save(LS_PRICES, state.overrides);
+  }
+  function setBoth(id, raw) {
+    setPrice(id, "buy", raw);
+    setPrice(id, "sell", raw);
+  }
+  function setShop(id, on) {
+    const o = Object.assign({}, state.overrides[id]);
+    if (on) o.shop = true; else delete o.shop;
+    if (Object.keys(o).length) state.overrides[id] = o; else delete state.overrides[id];
+    save(LS_PRICES, state.overrides);
+  }
 
   // ---------- crafting math ----------
   function bestRecipe(id) {
@@ -82,9 +150,7 @@
     if (!list || !list.length) return null;
     return list.reduce((a, b) => (b.rate > a.rate ? b : a));
   }
-  function includeIngredient(id) {
-    return state.opts.recipeCost || !isRecipeItem(id);
-  }
+  const includeIngredient = (id) => state.opts.recipeCost || !isRecipeItem(id);
 
   /** Unit cost of obtaining one `id` in column `col`; memoised per render. */
   function evalItem(id, col, memo, stack = new Set()) {
@@ -115,199 +181,405 @@
     else decision = craftUnit < p.value && craftMissing === 0 ? "craft" : "buy";
 
     const res = decision === "craft"
-      ? { unit: craftUnit, decision, missing: craftMissing, recipe: rec, price: p }
-      : { unit: p.value ?? 0, decision, missing: decision === "missing" ? 1 : 0, recipe: rec, price: p };
+      ? { unit: craftUnit, decision, missing: craftMissing, recipe: rec, price: p, craftUnit }
+      : { unit: p.value ?? 0, decision, missing: decision === "missing" ? 1 : 0, recipe: rec, price: p, craftUnit };
     memo.set(key, res);
     return res;
   }
 
-  function computeRecipe(recipe, count) {
-    const memo = new Map();
-    const totals = {};
-    for (const col of COLS) {
-      let sum = 0, missing = 0;
-      for (const ing of recipe.ingredients) {
-        if (!includeIngredient(ing.id)) continue;
-        const r = evalItem(ing.id, col, memo);
-        sum += r.unit * ing.qty;
-        missing += r.missing;
+  /** Cost of one finished product (incl. success rate) from a recipe. */
+  function craftCost(recipe, col, memo) {
+    let sum = 0, missing = 0;
+    for (const ing of recipe.ingredients) {
+      if (!includeIngredient(ing.id)) continue;
+      const r = evalItem(ing.id, col, memo);
+      sum += r.unit * ing.qty;
+      missing += r.missing;
+    }
+    return { batch: sum, unit: sum / recipe.productQty / (recipe.rate / 100), missing };
+  }
+
+  /** Collect ids with no price that the cost of `recipe` depends on. */
+  function collectMissing(recipe, col, memo, out = new Set(), seen = new Set()) {
+    for (const ing of recipe.ingredients) {
+      if (!includeIngredient(ing.id)) continue;
+      const r = memo.get(col + ":" + ing.id) || evalItem(ing.id, col, memo);
+      if (r.decision === "missing") out.add(ing.id);
+      else if (r.decision === "craft" && !seen.has(ing.id)) {
+        seen.add(ing.id);
+        collectMissing(r.recipe, col, memo, out, seen);
       }
-      totals[col] = { batch: sum, total: sum * count, missing };
     }
-    return { memo, totals };
+    return out;
   }
 
-  // ---------- search ----------
+  // ---------- routing ----------
+  function route() {
+    const h = location.hash;
+    const m = h.match(/r=(\d+)/);
+    if (m && state.recipeById.has(Number(m[1]))) {
+      if (Number(m[1]) !== state.selected) { state.selected = Number(m[1]); state.collapsed.clear(); }
+      show("item");
+    } else if (h === "#ceny") show("prices");
+    else show("catalog");
+  }
+  function show(view) {
+    state.view = view;
+    for (const v of ["catalog", "item", "prices"]) $("#view-" + v).classList.toggle("hidden", v !== view);
+    document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.nav === view));
+    if (view === "catalog") renderCatalog();
+    else if (view === "item") { renderDetail(); window.scrollTo({ top: 0 }); }
+    else renderPrices();
+  }
+  function nav(view) {
+    const hash = view === "prices" ? "#ceny" : "";
+    if (location.hash === hash || (!hash && !location.hash)) show(view);
+    else location.hash = hash;
+  }
+  const openRecipe = (id) => { location.hash = "r=" + id; };
+  function openProduct(pid) {
+    const r = bestRecipe(String(pid));
+    if (r) openRecipe(r.id);
+  }
+  function rerender() {
+    if (state.view === "catalog") renderCatalog();
+    else if (state.view === "item") renderDetail();
+    else renderPrices();
+  }
+
+  // ---------- global search ----------
   function searchRecipes(q) {
-    const grade = $("#grade-filter").value;
-    const onlyPriced = $("#only-priced").checked;
     const words = norm(q).split(" ").filter(Boolean);
-    const seen = new Set();
+    if (!words.length) return [];
     const out = [];
-    for (const r of state.recipes) {
-      if (seen.has(r.productId)) continue;
-      const it = state.items[r.productId];
-      const g = it?.grade || r.grade || "none";
-      if (grade && g !== grade) continue;
-      if (onlyPriced && !state.market[r.productId]) continue;
-      const hay = norm((it?.name || "") + " " + r.name + " " + (state.market[r.productId]?.alias || ""));
-      if (words.length && !words.every((w) => hay.includes(w))) continue;
-      seen.add(r.productId);
-      const name = it?.name || r.name;
+    for (const [pid, list] of state.byProduct) {
+      const it = state.items[pid];
+      const name = it?.name || list[0].name;
+      const hay = norm(name + " " + (state.market[pid]?.alias || "") + " " + typeLabel(it));
+      if (!words.every((w) => hay.includes(w))) continue;
       const n = norm(name);
-      const score = !words.length ? 0 : n === words.join(" ") ? 0 : n.startsWith(words[0]) ? 1 : 2;
-      out.push({ r, it, score, name });
+      const score = n === words.join(" ") ? 0 : n.startsWith(words[0]) ? 1 : 2;
+      out.push({ pid, it, list, score, name });
     }
-    out.sort((a, b) => a.score - b.score || a.r.level - b.r.level || a.name.localeCompare(b.name));
-    return out.slice(0, 60);
+    out.sort((a, b) => a.score - b.score || a.name.localeCompare(b.name));
+    return out.slice(0, 12);
   }
-
   let activeIdx = -1;
   function renderResults() {
     const q = $("#search").value;
     const ul = $("#results");
-    if (!q.trim() && document.activeElement !== $("#search")) { ul.innerHTML = ""; return; }
     const res = searchRecipes(q);
     activeIdx = res.length ? 0 : -1;
     ul.innerHTML = res.map((x, i) => {
-      const variants = state.byProduct.get(x.r.productId) || [];
-      const rates = [...new Set(variants.map((v) => v.rate + "%"))].join(" / ");
-      const m = state.market[x.r.productId];
-      return `<li role="option" data-id="${x.r.id}" class="${i === 0 ? "active" : ""}">
+      const m = marketPrice(x.pid, "sell");
+      const best = x.list.reduce((a, b) => (b.rate > a.rate ? b : a));
+      return `<li role="option" data-id="${best.id}" class="${i === 0 ? "active" : ""}">
         ${iconHtml(x.it)}
-        <span class="name">${esc(x.name)} ${gradeHtml(x.it?.grade)}</span>
-        <span class="meta">${m ? `rynek ${fmt(m.sell)} · ` : ""}lvl ${x.r.level} · ${rates}</span>
+        <span class="name">${esc(x.name)} ${gradeHtml(x.it?.grade)}<span class="type-label">${esc(typeLabel(x.it))}</span></span>
+        <span class="meta">${m != null ? `rynek ${fmt(m)}` : ""}</span>
       </li>`;
-    }).join("") || (q.trim() ? `<li class="muted">Brak wyników</li>` : "");
+    }).join("") || (q.trim() ? `<li class="muted empty-li">Brak wyników dla „${esc(q)}”</li>` : "");
   }
-  function pick(recipeId) {
-    state.selected = Number(recipeId);
-    state.collapsed.clear();
-    $("#results").innerHTML = "";
-    $("#search").blur();
-    const r = state.recipes.find((x) => x.id === state.selected);
-    if (r) $("#search").value = state.items[r.productId]?.name || r.name;
-    history.replaceState(null, "", "#r=" + state.selected);
-    renderDetail();
+  function closeResults() { $("#results").innerHTML = ""; }
+
+  // ---------- catalog ----------
+  let catalogCache = null; // rows are recomputed only when prices/options change
+  function invalidate() { catalogCache = null; }
+
+  function catalogRows() {
+    if (catalogCache) return catalogCache;
+    const memo = new Map();
+    const rows = [];
+    for (const [pid, list] of state.byProduct) {
+      const it = state.items[pid];
+      if (!it) continue;
+      const cost = {};
+      for (const col of COLS) {
+        let best = null;
+        for (const r of list) {
+          const c = craftCost(r, col, memo);
+          if (!best || c.unit < best.unit) best = { ...c, recipe: r };
+        }
+        cost[col] = best;
+      }
+      const market = marketPrice(pid, "sell");
+      const profit = market != null ? market - cost.sell.unit : null;
+      rows.push({
+        it, pid, cost, recipe: cost.sell.recipe,
+        grade: it.grade || "none", cat: it.cat || "other", sub: it.sub || "",
+        level: Math.min(...list.map((r) => r.level)),
+        rates: [...new Set(list.map((r) => r.rate))].sort((a, b) => a - b),
+        market, profit,
+        roi: profit != null && cost.sell.unit > 0 ? profit / cost.sell.unit : null,
+        shop: shopPrice(pid),
+        missingIds: collectMissing(cost.sell.recipe, "sell", memo),
+      });
+    }
+    catalogCache = rows;
+    return rows;
   }
-  function pickProduct(productId) {
-    const list = state.byProduct.get(String(productId));
-    if (list?.length) pick(list.reduce((a, b) => (b.rate > a.rate ? b : a)).id);
+
+  function chip(attr, value, label, count, active, extra = "") {
+    return `<button class="chip-btn ${active ? "active" : ""}" data-${attr}="${esc(value)}" ${extra}>${label}${count != null ? `<span class="cnt">${count}</span>` : ""}</button>`;
+  }
+
+  function renderCatalog() {
+    const all = catalogRows();
+    const q = norm(catalog.q || "");
+    const base = all
+      .filter((r) => !catalog.onlyMarket || r.market != null)
+      .filter((r) => !catalog.onlyComplete || r.cost.sell.missing === 0)
+      .filter((r) => !q || norm(r.it.name + " " + typeLabel(r.it)).includes(q));
+
+    // category list
+    const cats = Object.keys(CAT_LABEL).filter((c) => all.some((r) => r.cat === c));
+    $("#cat-list").innerHTML = [["", "Wszystko", "★"], ...cats.map((c) => [c, CAT_LABEL[c], CAT_ICON[c]])]
+      .map(([c, label, ico]) => {
+        const n = c ? base.filter((r) => r.cat === c).length : base.length;
+        return `<button class="cat-btn ${catalog.cat === c ? "active" : ""}" data-cat="${c}"><span class="cat-ico">${ico}</span>${label}<span class="cnt">${n}</span></button>`;
+      }).join("");
+
+    const byCat = base.filter((r) => !catalog.cat || r.cat === catalog.cat);
+    $("#grade-chips").innerHTML = chip("grade", "", "Każdy", null, !catalog.grade) +
+      GRADES.filter((g) => all.some((r) => r.grade === g && (!catalog.cat || r.cat === catalog.cat)))
+        .map((g) => chip("grade", g, GRADE_LABEL[g], byCat.filter((r) => r.grade === g).length, catalog.grade === g, `data-g="${g}"`)).join("");
+    const byGrade = byCat.filter((r) => !catalog.grade || r.grade === catalog.grade);
+
+    const armorVisible = catalog.cat === "armor";
+    if (!armorVisible) catalog.armor = "";
+    $("#armor-block").classList.toggle("hidden", !armorVisible);
+    if (armorVisible) {
+      $("#armor-chips").innerHTML = chip("armor", "", "Każdy", null, !catalog.armor) +
+        Object.keys(ARMOR_TYPES).map((a) => chip("armor", a, ARMOR_TYPES[a],
+          byGrade.filter((r) => armorTypeOf(r.sub) === a).length, catalog.armor === a)).join("");
+    }
+    const byArmor = byGrade.filter((r) => !catalog.armor || armorTypeOf(r.sub) === catalog.armor);
+
+    const subs = [...new Set(byArmor.map((r) => r.sub).filter(Boolean))]
+      .sort((a, b) => SUB_ORDER.indexOf(a) - SUB_ORDER.indexOf(b));
+    if (catalog.sub && !subs.includes(catalog.sub)) catalog.sub = "";
+    const subVisible = !!catalog.cat && subs.length > 1;
+    $("#sub-block").classList.toggle("hidden", !subVisible);
+    if (subVisible) {
+      $("#sub-chips").innerHTML = chip("sub", "", "Wszystkie", null, !catalog.sub) +
+        subs.map((s) => chip("sub", s, esc(subLabel(s)), byArmor.filter((r) => r.sub === s).length, catalog.sub === s)).join("");
+    }
+    const rows = byArmor.filter((r) => !catalog.sub || r.sub === catalog.sub);
+
+    const gi = (g) => GRADES.indexOf(g);
+    const nullLast = (v, asc = true) => (v == null ? Infinity : asc ? v : -v);
+    const sorters = {
+      name: (a, b) => a.it.name.localeCompare(b.it.name),
+      grade: (a, b) => gi(a.grade) - gi(b.grade) || a.level - b.level || SUB_ORDER.indexOf(a.sub) - SUB_ORDER.indexOf(b.sub) || a.it.name.localeCompare(b.it.name),
+      buy: (a, b) => a.cost.buy.unit - b.cost.buy.unit,
+      sell: (a, b) => a.cost.sell.unit - b.cost.sell.unit,
+      shop: (a, b) => (b.shop || 0) - (a.shop || 0),
+      profit: (a, b) => nullLast(a.profit, false) - nullLast(b.profit, false),
+      roi: (a, b) => nullLast(a.roi, false) - nullLast(b.roi, false),
+    };
+    rows.sort(sorters[catalog.sort] || sorters.grade);
+
+    const incomplete = rows.filter((r) => r.cost.sell.missing).length;
+    $("#catalog-meta").textContent = `${rows.length} itemów${incomplete ? ` · ${incomplete} z niepełnym kosztem` : ""}`;
+    renderMissingPanel(rows);
+
+    const costCell = (c, cls) => `<td class="num ${cls}">${fmt(c.unit)}${c.missing ? '<span class="missing" title="brak ceny części składników">*</span>' : ""}</td>`;
+    $("#catalog-table tbody").innerHTML = rows.map((r) => {
+      const profitCls = r.profit == null ? "muted" : r.profit >= 0 ? "pos" : "neg";
+      return `<tr data-open="${r.recipe.id}" tabindex="0">
+        <td><div class="item-cell">${iconHtml(r.it)}
+          <div><div class="item-name">${esc(r.it.name)} ${gradeHtml(r.grade)}</div>
+          <div class="item-sub">${esc(typeLabel(r.it))}${r.it.stats ? " · " + statsHtml(r.it) : ""}${r.rates.some((x) => x < 100) ? ` · szansa ${r.rates.join("/")}%` : ""}</div></div>
+        </div></td>
+        <td class="num hide-sm muted">${r.level}</td>
+        ${costCell(r.cost.buy, "c-buy")}
+        ${costCell(r.cost.sell, "c-sell")}
+        <td class="num">${r.market != null ? fmt(r.market) : '<span class="muted">—</span>'}</td>
+        <td class="num ${profitCls}">${r.profit != null ? fmtSigned(r.profit) + (r.cost.sell.missing ? "*" : "") : "—"}</td>
+        <td class="num c-shop hide-sm">${fmt(r.shop)}</td>
+      </tr>`;
+    }).join("") || `<tr><td colspan="7" class="empty-row">Brak itemów dla wybranych filtrów. <button class="link-btn" id="clear-filters-inline">Wyczyść filtry</button></td></tr>`;
+
+    const active = [catalog.cat, catalog.grade, catalog.armor, catalog.sub, catalog.onlyMarket, catalog.onlyComplete].filter(Boolean).length;
+    const summary = [catalog.cat && CAT_LABEL[catalog.cat], catalog.grade && GRADE_LABEL[catalog.grade],
+      catalog.armor && ARMOR_TYPES[catalog.armor], catalog.sub && subLabel(catalog.sub)].filter(Boolean).join(" · ");
+    $("#filters-toggle").innerHTML = `Filtry${active ? `<span class="cnt">${esc(summary || active)}</span>` : ""} ${$("#filters").classList.contains("open") ? "▴" : "▾"}`;
+    $("#only-market").checked = catalog.onlyMarket;
+    $("#only-complete").checked = catalog.onlyComplete;
+    $("#catalog-sort").value = catalog.sort;
+    if (document.activeElement !== $("#catalog-search")) $("#catalog-search").value = catalog.q || "";
+    save(LS_CATALOG, catalog);
+  }
+
+  function renderMissingPanel(rows) {
+    const counts = new Map();
+    for (const r of rows) for (const id of r.missingIds) counts.set(id, (counts.get(id) || 0) + 1);
+    const limit = matchMedia("(max-width: 640px)").matches ? 4 : 12;
+    const top = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, limit);
+    const box = $("#missing-panel");
+    if (!top.length) { box.innerHTML = ""; return; }
+    const affected = rows.filter((r) => r.missingIds.size).length;
+    box.innerHTML = `<details class="missing-box" ${catalog.missingOpen ? "open" : ""}>
+      <summary><b>Uzupełnij brakujące ceny</b> — ${affected} z ${rows.length} itemów ma niepełny koszt.
+        <span class="muted">Najczęściej brakuje:</span></summary>
+      <div class="missing-grid">
+        ${top.map(([id, n]) => `<label class="missing-item">
+          ${iconHtml(state.items[id])}
+          <span class="mi-name">${esc(itemName(id))}<span class="muted small">potrzebny w ${n} ${n === 1 ? "itemie" : "itemach"}</span></span>
+          <input class="price-input" type="number" min="0" inputmode="numeric" placeholder="cena" data-both="${id}" aria-label="Cena ${esc(itemName(id))}">
+        </label>`).join("")}
+      </div>
+      <p class="muted small">Wpisana cena trafia do obu kolumn (skup i kupno). Szczegóły i edycja: zakładka <a href="#ceny">Ceny</a>.</p>
+    </details>`;
   }
 
   // ---------- detail ----------
   function renderDetail() {
     const box = $("#detail");
-    const recipe = state.recipes.find((x) => x.id === state.selected);
-    if (!recipe) { box.classList.add("hidden"); $("#empty").classList.remove("hidden"); return; }
-    $("#empty").classList.add("hidden");
-    box.classList.remove("hidden");
+    const recipe = state.recipeById.get(state.selected);
+    if (!recipe) { box.innerHTML = ""; return; }
 
     const prod = state.items[recipe.productId] || { name: recipe.name };
     const variants = (state.byProduct.get(recipe.productId) || []).slice().sort((a, b) => a.rate - b.rate);
     const count = Math.max(1, Number(state.opts.count) || 1);
-    const { memo, totals } = computeRecipe(recipe, count);
+    const memo = new Map();
+    const cost = { buy: craftCost(recipe, "buy", memo), sell: craftCost(recipe, "sell", memo) };
     const outQty = recipe.productQty * count;
-    const expectedOut = outQty * recipe.rate / 100;
+    const crafts = count;
     const pm = state.market[recipe.productId];
     const prodBuy = marketPrice(recipe.productId, "buy");
     const prodSell = marketPrice(recipe.productId, "sell");
     const shop = shopPrice(recipe.productId);
     const usedIn = [...(state.usedIn.get(recipe.productId) || [])].map((id) => state.items[id]).filter(Boolean)
       .sort((a, b) => a.name.localeCompare(b.name));
+    const missing = new Set([...collectMissing(recipe, "buy", memo), ...collectMissing(recipe, "sell", memo)]);
+
+    // verdict
+    const unit = cost.sell.unit, unitB = cost.buy.unit;
+    let verdict;
+    if (missing.size) {
+      verdict = `<div class="verdict warn-v">
+        <div class="v-title">Koszt niepełny — brakuje ${missing.size} ${missing.size === 1 ? "ceny" : "cen"}</div>
+        <div class="v-sub">Wpisz ceny poniżej (liczone są jako 0, więc koszt jest zaniżony).</div>
+        <div class="missing-grid">${[...missing].map((id) => `<label class="missing-item">${iconHtml(state.items[id])}
+          <span class="mi-name">${esc(itemName(id))}</span>
+          <input class="price-input" type="number" min="0" inputmode="numeric" placeholder="cena" data-both="${id}"></label>`).join("")}</div>
+      </div>`;
+    } else if (prodSell != null) {
+      const diff = prodSell - unit, pct = unit > 0 ? diff / unit * 100 : 0;
+      const diffB = prodSell - unitB;
+      const [cls, title] = diff >= 0 ? ["good-v", "Craft się opłaca"]
+        : diffB >= 0 ? ["warn-v", "Opłaca się tylko przy matsach ze skupu"]
+          : ["bad-v", "Taniej kupić gotowy"];
+      verdict = `<div class="verdict ${cls}">
+        <div class="v-title">${title}</div>
+        <div class="v-sub">Rynek ${fmt(prodSell)} vs koszt craftu ${fmt(unit)} (kupno matsów) →
+          <b>${fmtSigned(diff)}</b> / szt. (${fmtSigned(pct).replace(/\s/g, "")}%).
+          Przy matsach ze skupu: <b>${fmtSigned(diffB)}</b> / szt.</div>
+      </div>`;
+    } else {
+      verdict = `<div class="verdict neutral-v">
+        <div class="v-title">Brak ceny rynkowej produktu</div>
+        <div class="v-sub">Wpisz, za ile sprzedaje się ${esc(prod.name)}, żeby policzyć zysk:
+          <input class="price-input" type="number" min="0" inputmode="numeric" placeholder="cena" data-both="${recipe.productId}"></div>
+      </div>`;
+    }
 
     const costCard = (col) => {
-      const t = totals[col];
-      const perUnit = expectedOut ? t.total / expectedOut : null;
-      const profit = prodSell != null && perUnit != null ? prodSell - perUnit : null;
+      const c = cost[col];
       return `<div class="card ${col}">
-        <h3>${col === "buy" ? "Matsy ze skupu (MAX Buy)" : "Matsy z rynku (MIN Sell)"}</h3>
-        <div class="big">${fmt(t.total)} <span class="muted small">adena</span></div>
-        <div class="row">za ${count} craft${count > 1 ? "ów" : ""} → ${fmtQty(outQty)} szt. <b></b></div>
-        <div class="row">koszt / szt. (szansa ${recipe.rate}%) <b>${fmt(perUnit)}</b></div>
-        ${profit != null ? `<div class="row">zysk / szt. vs MIN Sell <b class="${profit >= 0 ? "pos" : "neg"}">${fmt(profit)}</b></div>` : ""}
-        ${prodBuy != null && perUnit != null ? `<div class="row">zysk / szt. vs MAX Buy <b class="${prodBuy - perUnit >= 0 ? "pos" : "neg"}">${fmt(prodBuy - perUnit)}</b></div>` : ""}
-        ${t.missing ? `<div class="row missing">brak ceny dla ${t.missing} składnik${t.missing === 1 ? "a" : "ów"}</div>` : ""}
+        <h3>${col === "buy" ? "Matsy ze skupu" : "Matsy z rynku"} <span class="muted small">${col === "buy" ? "MAX Buy" : "MIN Sell"}</span></h3>
+        <div class="big">${fmt(c.unit)}${c.missing ? '<span class="missing">*</span>' : ""} <span class="unit">/ szt.</span></div>
+        <div class="row">${crafts}× craft → ${fmtQty(outQty)} szt. <b>${fmt(c.batch * crafts)}</b></div>
+        ${prodSell != null ? `<div class="row">zysk vs rynek (MIN Sell) <b class="${prodSell - c.unit >= 0 ? "pos" : "neg"}">${fmtSigned(prodSell - c.unit)}</b></div>` : ""}
+        ${prodBuy != null ? `<div class="row">zysk vs skup (MAX Buy) <b class="${prodBuy - c.unit >= 0 ? "pos" : "neg"}">${fmtSigned(prodBuy - c.unit)}</b></div>` : ""}
       </div>`;
     };
-
-    const missingIds = new Set();
-    walkTree(recipe, memo, (id, _q, depth, res) => { if (res.decision === "missing") missingIds.add(id); });
 
     box.innerHTML = `
       <div class="detail-head">
         ${iconHtml(prod, "lg")}
-        <div>
-          <h2>${esc(prod.name)} ${gradeHtml(prod.grade)}</h2>
-          <div class="info">${prod.cat ? `${esc(CAT_LABEL[prod.cat] || "")}${prod.sub && SUB_LABEL[prod.sub] !== CAT_LABEL[prod.cat] ? " · " + esc(typeLabel(prod)) : ""}${prod.stats ? " · " + statsHtml(prod) : ""}<br>` : ""}${esc(recipe.name)} · Create Item lvl ${recipe.level} · ${recipe.mp} MP · wynik ${recipe.productQty} szt.</div>
+        <div class="dh-main">
+          <h1 class="h1">${esc(prod.name)} ${gradeHtml(prod.grade)}</h1>
+          <div class="info">${prod.cat ? `<span class="pill">${esc(CAT_LABEL[prod.cat] || "")}</span>${prod.sub && !["material", "arrow", "etcitem"].includes(prod.sub) ? `<span class="pill">${esc(typeLabel(prod))}</span>` : ""}` : ""}
+            ${prod.stats ? `<span class="stats">${statsHtml(prod)}</span>` : ""}</div>
+          <div class="info muted">${esc(recipe.name)} · Create Item lvl ${recipe.level} · ${recipe.mp} MP${recipe.productQty > 1 ? ` · ${recipe.productQty} szt. z craftu` : ""}</div>
         </div>
       </div>
 
-      <div class="controls">
-        <div class="variants">${variants.map((v) => `<button class="variant ${v.id === recipe.id ? "active" : ""}" data-recipe="${v.id}">${v.rate}%</button>`).join("")}</div>
-        <label>Ilość craftów <input type="number" id="count" min="1" value="${count}"></label>
+      <div class="toolbar">
+        ${variants.length > 1 ? `<div class="seg" role="group" aria-label="Wariant receptury">${variants.map((v) =>
+          `<button class="seg-btn ${v.id === recipe.id ? "active" : ""}" data-recipe="${v.id}">${v.rate}%</button>`).join("")}</div>` : `<span class="pill">szansa ${recipe.rate}%</span>`}
+        <label class="stepper">Ilość craftów
+          <button class="step" data-step="-1" aria-label="mniej">−</button>
+          <input type="number" id="count" min="1" value="${count}">
+          <button class="step" data-step="1" aria-label="więcej">+</button>
+        </label>
         <label>Półprodukty
           <select id="strategy">
-            <option value="auto" ${state.opts.strategy === "auto" ? "selected" : ""}>auto (taniej: kup lub craft)</option>
-            <option value="craft" ${state.opts.strategy === "craft" ? "selected" : ""}>craftuj wszystko z bazowych</option>
+            <option value="auto" ${state.opts.strategy === "auto" ? "selected" : ""}>auto (taniej)</option>
+            <option value="craft" ${state.opts.strategy === "craft" ? "selected" : ""}>craftuj wszystko</option>
             <option value="buy" ${state.opts.strategy === "buy" ? "selected" : ""}>kupuj gotowe</option>
           </select>
         </label>
-        <label class="check"><input type="checkbox" id="opt-shop" ${state.opts.useShop ? "checked" : ""}> kupuj w sklepie NPC gdy taniej</label>
-        <label class="check"><input type="checkbox" id="opt-recipe" ${state.opts.recipeCost ? "checked" : ""}> wlicz koszt receptury</label>
+        <label class="check"><input type="checkbox" id="opt-shop" ${state.opts.useShop ? "checked" : ""}> sklep NPC gdy taniej</label>
+        <label class="check"><input type="checkbox" id="opt-recipe" ${state.opts.recipeCost ? "checked" : ""}> wlicz recepturę</label>
       </div>
+
+      ${verdict}
 
       <div class="cards">
         ${costCard("buy")}
         ${costCard("sell")}
         <div class="card prod">
-          <h3>Produkt</h3>
-          <div class="row">MIN Sell (rynek) <b>${fmt(prodSell)}</b></div>
-          <div class="row">MAX Buy (skup) <b>${fmt(prodBuy)}</b></div>
-          ${pm?.last != null ? `<div class="row">Last price <b>${fmt(pm.last)}</b></div>` : ""}
-          <div class="row"><span class="c-shop">Sklep NPC (cena standardowa)</span> <b>${fmt(shop)}</b></div>
-          <div class="row">Sprzedaż do NPC (½) <b>${shop ? fmt(shop / 2) : "—"}</b></div>
-          ${prodSell == null && prodBuy == null ? `<div class="row muted">brak ceny rynkowej — dodaj w zakładce Ceny</div>` : ""}
+          <h3>Gotowy produkt</h3>
+          <div class="row">Rynek (MIN Sell) <b>${fmt(prodSell)}</b></div>
+          <div class="row">Skup (MAX Buy) <b>${fmt(prodBuy)}</b></div>
+          ${pm?.last != null ? `<div class="row">Ostatnia transakcja <b>${fmt(pm.last)}</b></div>` : ""}
+          <div class="row"><span class="c-shop">Sklep NPC</span> <b>${fmt(shop)}</b></div>
+          <div class="row">Sprzedaż do NPC <b>${shop ? fmt(shop / 2) : "—"}</b></div>
         </div>
       </div>
 
-      ${missingIds.size ? `<div class="warn">Brak ceny: ${[...missingIds].map((id) => esc(state.items[id]?.name || id)).join(", ")}. Uzupełnij w tabeli „Ceny składników” niżej — liczone jako 0.</div>` : ""}
-
       <div class="section-title">
-        <h3>Drzewo materiałów</h3>
-        <span class="muted small">Kliknij ▸ aby zwinąć/rozwinąć. Przycisk przy półprodukcie zmienia: auto → kup → craft.</span>
+        <h2>Drzewo materiałów</h2>
+        <span class="muted small">▸ zwiń/rozwiń · przycisk przy półprodukcie: auto → kup → craft</span>
       </div>
       <div class="table-scroll">
         <table class="grid tree">
           <thead>
             <tr>
               <th>Składnik</th><th class="num">Ilość</th>
-              <th class="num grp-shop">Sklep NPC</th>
-              <th class="num grp-buy">Skup / szt.</th><th class="num grp-buy">Skup suma</th>
-              <th class="num grp-sell">Kupno / szt.</th><th class="num grp-sell">Kupno suma</th>
+              <th class="num grp-shop hide-sm">NPC</th>
+              <th class="num grp-buy">Skup / szt.</th><th class="num grp-buy">Skup Σ</th>
+              <th class="num grp-sell">Kupno / szt.</th><th class="num grp-sell">Kupno Σ</th>
             </tr>
           </thead>
           <tbody>${treeRows(recipe, count, memo)}</tbody>
           <tfoot><tr>
-            <td colspan="3">Razem (${count}× craft)</td>
-            <td></td><td class="num c-buy">${fmt(totals.buy.total)}</td>
-            <td></td><td class="num c-sell">${fmt(totals.sell.total)}</td>
+            <td colspan="2">Razem (${count}× craft)</td><td class="hide-sm"></td>
+            <td></td><td class="num c-buy">${fmt(cost.buy.batch * count)}</td>
+            <td></td><td class="num c-sell">${fmt(cost.sell.batch * count)}</td>
           </tr></tfoot>
         </table>
       </div>
 
-      <div class="section-title"><h3>Lista zakupów</h3><span class="muted small">Co faktycznie kupujesz w każdym wariancie</span></div>
-      <div class="table-scroll">${shoppingTable(recipe, count, memo)}</div>
+      <details class="section" open>
+        <summary><h2>Lista zakupów</h2><span class="muted small">co faktycznie kupujesz w każdym wariancie</span></summary>
+        <div class="table-scroll">${shoppingTable(recipe, count, memo)}</div>
+      </details>
 
-      <div class="section-title"><h3>Ceny składników</h3><span class="muted small">Edytuj ceny — zapis w przeglądarce, przeliczenie na żywo</span></div>
-      <div class="table-scroll">${ingredientPriceTable(recipe, memo)}</div>
+      <details class="section">
+        <summary><h2>Ceny składników</h2><span class="muted small">edytuj ceny użyte w tym craftcie</span></summary>
+        <div class="table-scroll">${ingredientPriceTable(recipe, memo)}</div>
+      </details>
 
-      ${usedIn.length ? `<div class="section-title"><h3>Używany do craftu</h3></div>
-        <div class="used-in">${usedIn.map((it) => `<button data-product="${it.id}">${iconHtml(it)}${esc(it.name)}</button>`).join("")}</div>` : ""}
+      ${usedIn.length ? `<div class="section-title"><h2>Używany do craftu</h2></div>
+        <div class="used-in">${usedIn.map((it) => `<button data-product="${it.id}">${iconHtml(it)}${esc(it.name)} ${gradeHtml(it.grade)}</button>`).join("")}</div>` : ""}
     `;
   }
 
-  /** Visit every visible node in the tree: cb(id, qty, depth, res, path). */
+  /** Visit every node in the tree: cb(id, qty, depth, path, rb, rs). */
   function walkTree(recipe, memo, cb) {
     const visit = (ings, mult, depth, path) => {
       for (const ing of ings) {
@@ -315,7 +587,7 @@
         const qty = ing.qty * mult;
         const p = path + "/" + ing.id;
         const rb = memo.get("buy:" + ing.id), rs = memo.get("sell:" + ing.id);
-        cb(ing.id, qty, depth, rs || rb, p, rb, rs);
+        cb(ing.id, qty, depth, p, rb, rs);
         const rec = (rb && rb.recipe) || (rs && rs.recipe);
         const crafted = (rb && rb.decision === "craft") || (rs && rs.decision === "craft");
         if (rec && crafted && depth < 12) visit(rec.ingredients, qty / rec.productQty / (rec.rate / 100), depth + 1, p);
@@ -326,48 +598,42 @@
 
   function treeRows(recipe, count, memo) {
     const rows = [];
-    // parent decisions per column to dim cells of branches that column doesn't use
-    const used = new Map(); // path -> {buy:bool, sell:bool}
-    walkTree(recipe, memo, (id, qty, depth, _res, path, rb, rs) => {
+    const used = new Map(); // path -> {buy, sell}: is this node crafted in that column
+    walkTree(recipe, memo, (id, qty, depth, path, rb, rs) => {
       const parentPath = path.slice(0, path.lastIndexOf("/"));
-      for (let pp = parentPath; pp; pp = pp.slice(0, pp.lastIndexOf("/"))) {
-        if (state.collapsed.has(pp)) return;
-      }
+      for (let pp = parentPath; pp; pp = pp.slice(0, pp.lastIndexOf("/"))) if (state.collapsed.has(pp)) return;
       const parentUse = used.get(parentPath) || { buy: true, sell: true };
-      const use = {
-        buy: parentUse.buy && rb?.decision === "craft",
-        sell: parentUse.sell && rs?.decision === "craft",
-      };
-      used.set(path, use);
+      used.set(path, { buy: parentUse.buy && rb?.decision === "craft", sell: parentUse.sell && rs?.decision === "craft" });
       const it = state.items[id] || { name: id };
       const hasRecipe = !!(rb?.recipe || rs?.recipe);
-      const open = (use.buy || use.sell) && !state.collapsed.has(path);
+      const expandable = hasRecipe && (rb?.decision === "craft" || rs?.decision === "craft");
+      const open = !state.collapsed.has(path);
       const q = qty * count;
-      const shop = shopPrice(id);
       const cell = (col, r, active) => {
         if (!active || !r) return `<td class="num dim">·</td><td class="num dim">·</td>`;
+        if (r.decision === "missing") {
+          return `<td class="num" colspan="2"><input class="price-input inline" type="number" min="0" inputmode="numeric" placeholder="wpisz cenę" data-both="${id}"></td>`;
+        }
         let tag = "";
         if (r.decision === "craft") tag = `<span class="tag craft">craft</span>`;
-        else if (r.price.source === "shop") tag = `<span class="tag shop">sklep</span>`;
-        const cls = r.decision === "missing" ? "missing" : r.price.source === "fallback" && r.decision === "buy" ? "fallback" : "";
-        const unit = r.decision === "missing" ? "brak" : fmt(r.unit, r.unit < 10 ? 2 : 0);
-        const title = r.price.source === "fallback" && r.decision === "buy" ? ` title="brak ceny ${COL_LABEL[col]}, użyto ceny z drugiej kolumny"` : "";
-        return `<td class="num ${cls}"${title}>${unit}${tag}</td><td class="num ${cls}">${r.decision === "missing" ? "—" : fmt(r.unit * q)}</td>`;
+        else if (r.price.source === "shop") tag = `<span class="tag shop">NPC</span>`;
+        const fb = r.price.source === "fallback" && r.decision === "buy";
+        const title = fb ? ` title="brak ceny ${COL_LABEL[col]} — użyto ceny z drugiej kolumny"` : "";
+        return `<td class="num ${fb ? "fallback" : ""}"${title}>${fmt(r.unit, r.unit < 10 ? 2 : 0)}${tag}</td><td class="num">${fmt(r.unit * q)}</td>`;
       };
       const mode = state.modes[id];
       const modeBtn = hasRecipe
-        ? `<button class="mode-btn ${mode || ""}" data-mode="${id}" title="auto: taniej z dwóch; kup: zawsze kupuj; craft: zawsze craftuj">${mode === "buy" ? "kup" : mode === "craft" ? "craft" : "auto"}</button>`
+        ? `<button class="mode-btn ${mode || ""}" data-mode="${id}" title="auto: taniej; kup: zawsze kupuj; craft: zawsze craftuj">${mode === "buy" ? "kup" : mode === "craft" ? "craft" : "auto"}</button>`
         : "";
-      const parentActive = { buy: parentUse.buy, sell: parentUse.sell };
-      rows.push(`<tr>
-        <td><div class="tree-name" style="padding-left:${depth * 20}px">
-          <span class="toggle ${hasRecipe && (rb?.decision === "craft" || rs?.decision === "craft") ? "" : "leaf"}" data-path="${path}">${hasRecipe && (rb?.decision === "craft" || rs?.decision === "craft") ? (open ? "▾" : "▸") : ""}</span>
-          ${iconHtml(it)}<span>${esc(it.name)}</span>${modeBtn}
+      rows.push(`<tr class="${depth ? "child" : ""}">
+        <td><div class="tree-name" style="padding-left:${depth * 18}px">
+          <span class="toggle ${expandable ? "" : "leaf"}" data-path="${path}">${expandable ? (open ? "▾" : "▸") : ""}</span>
+          ${iconHtml(it)}<span class="${hasRecipe ? "linkish" : ""}" ${hasRecipe ? `data-product="${id}" title="Otwórz recepturę"` : ""}>${esc(it.name)}</span>${modeBtn}
         </div></td>
-        <td class="num">${fmtQty(q)}</td>
-        <td class="num ${inShop(id) ? "c-shop" : "muted"}">${fmt(shop)}</td>
-        ${cell("buy", rb, parentActive.buy)}
-        ${cell("sell", rs, parentActive.sell)}
+        <td class="num">${fmtQty(Math.round(q * 100) / 100)}</td>
+        <td class="num hide-sm ${inShop(id) ? "c-shop" : "muted"}">${fmt(shopPrice(id))}</td>
+        ${cell("buy", rb, parentUse.buy)}
+        ${cell("sell", rs, parentUse.sell)}
       </tr>`);
     });
     return rows.join("");
@@ -389,25 +655,24 @@
       }
     };
     for (const col of COLS) visit(recipe.ingredients, count, col);
-    const rows = [...list.entries()].sort((a, b) => (state.items[a[0]]?.name || "").localeCompare(state.items[b[0]]?.name || ""));
+    const rows = [...list.entries()].sort((a, b) => itemName(a[0]).localeCompare(itemName(b[0])));
     let tb = 0, ts = 0;
     const body = rows.map(([id, e]) => {
-      const it = state.items[id] || { name: id };
       const rb = memo.get("buy:" + id), rs = memo.get("sell:" + id);
       const cb = e.buy ? rb.unit * e.buy : 0, cs = e.sell ? rs.unit * e.sell : 0;
       tb += cb; ts += cs;
-      const src = (r) => (r.price.source === "shop" ? ` <span class="tag shop">sklep</span>` : "");
+      const src = (r) => (r.price.source === "shop" ? ` <span class="tag shop">NPC</span>` : "");
+      const cost = (r, c) => (r.decision === "missing" ? '<span class="missing">brak ceny</span>' : fmt(c) + src(r));
+      const qty = (v) => (v ? fmtQty(Math.ceil(v * 100) / 100) : "—");
       return `<tr>
-        <td><div class="tree-name">${iconHtml(it)}<span>${esc(it.name)}</span></div></td>
-        <td class="num">${e.buy ? fmtQty(Math.ceil(e.buy * 100) / 100) : "—"}</td>
-        <td class="num">${e.buy ? (rb.decision === "missing" ? '<span class="missing">brak ceny</span>' : fmt(cb) + src(rb)) : "—"}</td>
-        <td class="num">${e.sell ? fmtQty(Math.ceil(e.sell * 100) / 100) : "—"}</td>
-        <td class="num">${e.sell ? (rs.decision === "missing" ? '<span class="missing">brak ceny</span>' : fmt(cs) + src(rs)) : "—"}</td>
+        <td><div class="tree-name">${iconHtml(state.items[id])}<span>${esc(itemName(id))}</span></div></td>
+        <td class="num">${qty(e.buy)}</td><td class="num">${e.buy ? cost(rb, cb) : "—"}</td>
+        <td class="num">${qty(e.sell)}</td><td class="num">${e.sell ? cost(rs, cs) : "—"}</td>
       </tr>`;
     }).join("");
     return `<table class="grid">
-      <thead><tr><th>Materiał</th><th class="num grp-buy">Ilość (skup)</th><th class="num grp-buy">Koszt skup</th>
-      <th class="num grp-sell">Ilość (kupno)</th><th class="num grp-sell">Koszt kupno</th></tr></thead>
+      <thead><tr><th>Materiał</th><th class="num grp-buy">Ilość</th><th class="num grp-buy">Skup Σ</th>
+      <th class="num grp-sell">Ilość</th><th class="num grp-sell">Kupno Σ</th></tr></thead>
       <tbody>${body}</tbody>
       <tfoot><tr><td>Razem</td><td></td><td class="num c-buy">${fmt(tb)}</td><td></td><td class="num c-sell">${fmt(ts)}</td></tr></tfoot>
     </table>`;
@@ -417,171 +682,28 @@
     const it = state.items[id] || { name: id };
     const m = state.market[id];
     const o = state.overrides[id] || {};
-    const val = (col) => {
-      const v = marketPrice(id, col);
-      return v == null ? "" : v;
-    };
+    const val = (col) => { const v = marketPrice(id, col); return v == null ? "" : v; };
     const over = (col) => (Object.prototype.hasOwnProperty.call(o, col) ? "overridden" : "");
     const shop = shopPrice(id);
-    return `<tr data-row="${id}">
-      <td><div class="tree-name">${iconHtml(it)}<span>${esc(it.name)}${m?.alias ? ` <span class="muted small">(${esc(m.alias)})</span>` : ""}</span></div></td>
-      <td class="num"><input class="price-input ${over("buy")}" type="number" min="0" data-price="${id}" data-col="buy" value="${val("buy")}" placeholder="—"></td>
-      <td class="num"><input class="price-input ${over("sell")}" type="number" min="0" data-price="${id}" data-col="sell" value="${val("sell")}" placeholder="—"></td>
+    const craftable = state.byProduct.has(id);
+    return `<tr>
+      <td><div class="tree-name">${iconHtml(it)}<span class="${craftable ? "linkish" : ""}" ${craftable ? `data-product="${id}"` : ""}>${esc(it.name)}${m?.alias ? ` <span class="muted small">(${esc(m.alias)})</span>` : ""}</span></div></td>
+      <td class="num"><input class="price-input ${over("buy")}" type="number" min="0" inputmode="numeric" data-price="${id}" data-col="buy" value="${val("buy")}" placeholder="—"></td>
+      <td class="num"><input class="price-input ${over("sell")}" type="number" min="0" inputmode="numeric" data-price="${id}" data-col="sell" value="${val("sell")}" placeholder="—"></td>
       ${extra}
-      <td class="num">${shop ? `<label class="check" title="Zaznacz, jeśli item jest dostępny w sklepie NPC — wtedy kalkulator może go kupić po cenie standardowej"><span class="c-shop">${fmt(shop)}</span> <input type="checkbox" data-shop="${id}" ${inShop(id) ? "checked" : ""}> w sklepie</label>` : '<span class="muted">—</span>'}</td>
-      <td class="num">${o && Object.keys(o).some((k) => k !== "shop") ? `<button class="link-btn" data-reset="${id}">reset</button>` : ""}</td>
+      <td class="num">${shop ? `<label class="check shop-check" title="Zaznacz, jeśli item można kupić u NPC"><span class="c-shop">${fmt(shop)}</span> <input type="checkbox" data-shop="${id}" ${inShop(id) ? "checked" : ""}> w sklepie</label>` : '<span class="muted">—</span>'}</td>
+      <td class="num">${Object.keys(o).some((k) => k !== "shop") ? `<button class="link-btn" data-reset="${id}">reset</button>` : ""}</td>
     </tr>`;
   }
 
   function ingredientPriceTable(recipe, memo) {
     const ids = new Set([recipe.productId]);
     walkTree(recipe, memo, (id) => ids.add(id));
-    const sorted = [...ids].sort((a, b) => (a === recipe.productId ? -1 : b === recipe.productId ? 1 : (state.items[a]?.name || "").localeCompare(state.items[b]?.name || "")));
+    const sorted = [...ids].sort((a, b) => (a === recipe.productId ? -1 : b === recipe.productId ? 1 : itemName(a).localeCompare(itemName(b))));
     return `<table class="grid">
       <thead><tr><th>Item</th><th class="num grp-buy">MAX Buy (skup)</th><th class="num grp-sell">MIN Sell (kupno)</th><th class="num grp-shop">Sklep NPC</th><th></th></tr></thead>
       <tbody>${sorted.map((id) => priceRow(id)).join("")}</tbody>
     </table>`;
-  }
-
-  // ---------- catalog ----------
-  const CAT_LABEL = {
-    weapon: "Broń", armor: "Zbroja", jewelry: "Biżuteria", arrow: "Strzały",
-    shots: "Shoty", material: "Materiały", other: "Inne",
-  };
-  const SUB_LABEL = {
-    "sword-1h": "Miecz 1H", "sword-2h": "Miecz 2H", "blunt-1h": "Obuch 1H", "blunt-2h": "Obuch 2H",
-    dagger: "Sztylet", bow: "Łuk", pole: "Broń drzewcowa", dualfist: "Pięści", etc: "Magiczna (księga, czaszka…)",
-    "chest-heavy": "Góra — heavy", "legs-heavy": "Dół — heavy", "onepiece-heavy": "Full — heavy",
-    "chest-light": "Góra — light", "legs-light": "Dół — light", "onepiece-light": "Full — light",
-    "chest-magic": "Góra — robe", "legs-magic": "Dół — robe", "onepiece-magic": "Full — robe",
-    helmet: "Hełm", gloves: "Rękawice", boots: "Buty", shield: "Tarcza",
-    necklace: "Naszyjnik", earring: "Kolczyk", ring: "Pierścień",
-    arrow: "Strzały", soulshot: "Soulshot", spiritshot: "Spiritshot", material: "Materiał",
-    etcitem: "Inne", questitem: "Quest item",
-  };
-  const GRADES = ["none", "d", "c", "b", "a", "s"];
-  const GRADE_LABEL = { none: "NG", d: "D", c: "C", b: "B", a: "A", s: "S" };
-  const typeLabel = (it) => (it?.sub ? SUB_LABEL[it.sub] || it.sub : CAT_LABEL[it?.cat] || "");
-  function statsHtml(it) {
-    const s = it?.stats;
-    if (!s) return "";
-    const parts = [];
-    if (s.patk) parts.push(`P.Atk <b>${s.patk}</b>`);
-    if (s.matk && it.cat === "weapon") parts.push(`M.Atk <b>${s.matk}</b>`);
-    if (s.pdef) parts.push(`P.Def <b>${s.pdef}</b>`);
-    if (s.mdef) parts.push(`M.Def <b>${s.mdef}</b>`);
-    return parts.join(" · ");
-  }
-
-  const ARMOR_TYPES = { heavy: "Heavy", light: "Light", magic: "Robe" };
-  const armorTypeOf = (sub) => (sub && /-(heavy|light|magic)$/.exec(sub)?.[1]) || "";
-  const catalog = Object.assign({ cat: "", grade: "", armor: "", sub: "", sort: "grade", q: "" }, load("l2c1craft.catalog.v1", {}));
-
-  /** Cost of one finished product from a recipe (with success rate), in column col. */
-  function craftCost(recipe, col, memo) {
-    let sum = 0, missing = 0;
-    for (const ing of recipe.ingredients) {
-      if (!includeIngredient(ing.id)) continue;
-      const r = evalItem(ing.id, col, memo);
-      sum += r.unit * ing.qty;
-      missing += r.missing;
-    }
-    return { unit: sum / recipe.productQty / (recipe.rate / 100), missing };
-  }
-
-  function catalogRows() {
-    const memo = new Map();
-    const rows = [];
-    for (const [pid, list] of state.byProduct) {
-      const it = state.items[pid];
-      if (!it) continue;
-      const cost = {};
-      for (const col of COLS) {
-        let best = null;
-        for (const r of list) {
-          const c = craftCost(r, col, memo);
-          if (!best || c.unit < best.unit) best = { ...c, recipe: r };
-        }
-        cost[col] = best;
-      }
-      const best = list.reduce((a, b) => (b.rate > a.rate ? b : a));
-      rows.push({
-        it, pid, cost, recipe: cost.sell.recipe || best,
-        grade: it.grade || "none", cat: it.cat || "other", sub: it.sub || "",
-        level: Math.min(...list.map((r) => r.level)),
-        rates: [...new Set(list.map((r) => r.rate))].sort((a, b) => a - b),
-        market: marketPrice(pid, "sell"),
-        shop: shopPrice(pid),
-      });
-    }
-    return rows;
-  }
-
-  function renderCatalog() {
-    const all = catalogRows();
-    const q = norm(catalog.q || "");
-    const byCat = all.filter((r) => !catalog.cat || r.cat === catalog.cat);
-    const byGradeAll = byCat.filter((r) => !catalog.grade || r.grade === catalog.grade);
-    // heavy / light / robe — only for armor (chest, legs, full body)
-    const armorVisible = !catalog.cat || catalog.cat === "armor";
-    if (!armorVisible) catalog.armor = "";
-    const byGrade = byGradeAll.filter((r) => !catalog.armor || armorTypeOf(r.sub) === catalog.armor);
-    $("#armor-chips").innerHTML = armorVisible
-      ? ["", ...Object.keys(ARMOR_TYPES)].map((a) => {
-        const n = a ? byGradeAll.filter((r) => armorTypeOf(r.sub) === a).length : byGradeAll.length;
-        return `<button class="chip-btn ${catalog.armor === a ? "active" : ""}" data-armor="${a}" title="${a ? "zbroje typu " + ARMOR_TYPES[a] + " (góra, dół, full)" : ""}">${a ? ARMOR_TYPES[a] : "Każdy typ zbroi"}<span class="cnt">${n}</span></button>`;
-      }).join("")
-      : "";
-    // sub-type options depend on chosen category, grade and armor type
-    const subs = [...new Set(byGrade.map((r) => r.sub).filter(Boolean))]
-      .sort((a, b) => (SUB_LABEL[a] || a).localeCompare(SUB_LABEL[b] || b));
-    if (catalog.sub && !subs.includes(catalog.sub)) catalog.sub = "";
-    $("#sub-filter").innerHTML = `<option value="">wszystkie</option>` +
-      subs.map((s) => `<option value="${esc(s)}" ${s === catalog.sub ? "selected" : ""}>${esc(SUB_LABEL[s] || s)} (${byGrade.filter((r) => r.sub === s).length})</option>`).join("");
-
-    const cats = ["", ...Object.keys(CAT_LABEL)].filter((c) => !c || all.some((r) => r.cat === c));
-    $("#cat-chips").innerHTML = cats.map((c) =>
-      `<button class="chip-btn ${catalog.cat === c ? "active" : ""}" data-cat="${c}">${c ? CAT_LABEL[c] : "Wszystko"}<span class="cnt">${c ? all.filter((r) => r.cat === c).length : all.length}</span></button>`).join("");
-    $("#grade-chips").innerHTML = ["", ...GRADES].filter((g) => !g || byCat.some((r) => r.grade === g)).map((g) =>
-      `<button class="chip-btn ${catalog.grade === g ? "active" : ""}" data-grade="${g}">${g ? GRADE_LABEL[g] : "Każdy grade"}<span class="cnt">${g ? byCat.filter((r) => r.grade === g).length : byCat.length}</span></button>`).join("");
-
-    const rows = byGrade
-      .filter((r) => !catalog.sub || r.sub === catalog.sub)
-      .filter((r) => !q || norm(r.it.name).includes(q));
-    const gi = (g) => GRADES.indexOf(g);
-    const profit = (r) => (r.market != null ? r.market - r.cost.sell.unit : -Infinity);
-    const sorters = {
-      name: (a, b) => a.it.name.localeCompare(b.it.name),
-      grade: (a, b) => gi(a.grade) - gi(b.grade) || a.level - b.level || (SUB_LABEL[a.sub] || "").localeCompare(SUB_LABEL[b.sub] || "") || a.it.name.localeCompare(b.it.name),
-      buy: (a, b) => a.cost.buy.unit - b.cost.buy.unit,
-      sell: (a, b) => a.cost.sell.unit - b.cost.sell.unit,
-      shop: (a, b) => (b.shop || 0) - (a.shop || 0),
-      profit: (a, b) => profit(b) - profit(a),
-    };
-    rows.sort(sorters[catalog.sort] || sorters.grade);
-    $("#catalog-meta").textContent = `${rows.length} z ${all.length} itemów · koszt liczony dla najtańszego wariantu receptury, z uwzględnieniem szansy`;
-
-    const costCell = (c, cls) => `<td class="num ${cls}">${fmt(c.unit)}${c.missing ? '<span class="missing" title="brak ceny części składników">*</span>' : ""}</td>`;
-    $("#catalog-table tbody").innerHTML = rows.map((r) => `<tr data-open="${r.recipe.id}">
-        <td><div class="tree-name">${iconHtml(r.it)}<span>${esc(r.it.name)}</span> ${gradeHtml(r.grade)}</div></td>
-        <td class="type-label">${esc(typeLabel(r.it))}</td>
-        <td class="stats">${statsHtml(r.it)}</td>
-        <td class="num">${r.level}</td>
-        <td class="num muted">${r.rates.map((x) => x + "%").join(" / ")}</td>
-        ${costCell(r.cost.buy, "c-buy")}
-        ${costCell(r.cost.sell, "c-sell")}
-        <td class="num c-shop">${fmt(r.shop)}</td>
-        <td class="num">${r.market != null ? fmt(r.market) : '<span class="muted">—</span>'}</td>
-      </tr>`).join("") || `<tr><td colspan="9" class="muted">Brak itemów dla wybranych filtrów.</td></tr>`;
-    save("l2c1craft.catalog.v1", catalog);
-  }
-
-  function showView(view) {
-    document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
-    for (const v of ["calc", "catalog", "prices"]) $("#view-" + v).classList.toggle("hidden", v !== view);
-    if (view === "prices") renderPrices();
-    else if (view === "catalog") renderCatalog();
-    else renderDetail();
   }
 
   // ---------- prices view ----------
@@ -592,47 +714,22 @@
     const rows = [...ids]
       .filter((id) => state.items[id])
       .filter((id) => !q || norm(state.items[id].name + " " + (state.market[id]?.alias || "")).includes(q))
-      .sort((a, b) => {
-        const ma = state.market[a] ? 0 : 1, mb = state.market[b] ? 0 : 1;
-        return ma - mb || state.items[a].name.localeCompare(state.items[b].name);
-      })
+      .sort((a, b) => (state.market[a] ? 0 : 1) - (state.market[b] ? 0 : 1) || state.items[a].name.localeCompare(state.items[b].name))
       .slice(0, 300);
     $("#prices-table tbody").innerHTML = rows.map((id) => {
       const m = state.market[id];
       const ch = m?.change;
-      const extra = `<td class="num ${ch > 0 ? "pos" : ch < 0 ? "neg" : "muted"}">${ch != null ? fmt(ch, 2) + "%" : "—"}</td>
-        <td class="num">${fmt(m?.last)}</td>`;
-      return priceRow(id, extra);
-    }).join("");
+      return priceRow(id, `<td class="num hide-sm ${ch > 0 ? "pos" : ch < 0 ? "neg" : "muted"}">${ch != null ? fmt(ch, 2) + "%" : "—"}</td>
+        <td class="num hide-sm">${fmt(m?.last)}</td>`);
+    }).join("") || `<tr><td colspan="7" class="empty-row">Brak itemów.</td></tr>`;
   }
 
   // ---------- events ----------
-  function setPrice(id, col, raw) {
-    const o = Object.assign({}, state.overrides[id]);
-    const m = state.market[id];
-    const v = raw === "" ? null : Math.max(0, Number(raw));
-    const base = m && m[col] != null ? m[col] : null;
-    if (v === base) delete o[col];
-    else o[col] = v;
-    if (Object.keys(o).length) state.overrides[id] = o; else delete state.overrides[id];
-    save(LS_PRICES, state.overrides);
-  }
-  function setShop(id, on) {
-    const o = Object.assign({}, state.overrides[id]);
-    if (on) o.shop = true; else delete o.shop;
-    if (Object.keys(o).length) state.overrides[id] = o; else delete state.overrides[id];
-    save(LS_PRICES, state.overrides);
-  }
-  function rerender() {
-    renderDetail();
-    if (!$("#view-prices").classList.contains("hidden")) renderPrices();
-    if (!$("#view-catalog").classList.contains("hidden")) renderCatalog();
-  }
   function bind() {
     const search = $("#search");
     search.addEventListener("input", renderResults);
-    search.addEventListener("focus", renderResults);
-    search.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== search) $("#results").innerHTML = ""; }, 150));
+    search.addEventListener("focus", () => { search.select(); renderResults(); });
+    search.addEventListener("blur", () => setTimeout(closeResults, 150));
     search.addEventListener("keydown", (e) => {
       const lis = [...$("#results").querySelectorAll("li[data-id]")];
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -642,30 +739,59 @@
         lis.forEach((li, i) => li.classList.toggle("active", i === activeIdx));
         lis[activeIdx].scrollIntoView({ block: "nearest" });
       } else if (e.key === "Enter" && lis[activeIdx]) {
-        pick(lis[activeIdx].dataset.id);
+        openRecipe(lis[activeIdx].dataset.id);
+        search.value = "";
+        search.blur();
       } else if (e.key === "Escape") {
-        $("#results").innerHTML = "";
+        search.blur();
       }
     });
     $("#results").addEventListener("mousedown", (e) => {
       const li = e.target.closest("li[data-id]");
-      if (li) { e.preventDefault(); pick(li.dataset.id); }
+      if (li) { e.preventDefault(); openRecipe(li.dataset.id); search.value = ""; search.blur(); }
     });
-    $("#grade-filter").addEventListener("change", () => { search.focus(); renderResults(); });
-    $("#only-priced").addEventListener("change", () => { search.focus(); renderResults(); });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "/" && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); search.focus(); }
+      if (e.key === "Enter" && document.activeElement.matches?.("tr[data-open]")) openRecipe(document.activeElement.dataset.open);
+    });
 
     document.addEventListener("click", (e) => {
       const t = e.target;
-      if (t.closest(".tab")) { showView(t.closest(".tab").dataset.view); return; }
-      const chip = t.closest(".chip-btn");
-      if (chip && chip.dataset.cat != null) { catalog.cat = chip.dataset.cat; catalog.sub = ""; renderCatalog(); return; }
-      if (chip && chip.dataset.grade != null) { catalog.grade = chip.dataset.grade; renderCatalog(); return; }
-      if (chip && chip.dataset.armor != null) { catalog.armor = chip.dataset.armor; renderCatalog(); return; }
-      const openRow = t.closest("tr[data-open]");
-      if (openRow) { showView("calc"); pick(openRow.dataset.open); window.scrollTo({ top: 0 }); return; }
-      if (t.dataset.recipe) { pick(t.dataset.recipe); return; }
+      if (t.closest("#filters-toggle")) {
+        const open = $("#filters").classList.toggle("open");
+        $("#filters-toggle").setAttribute("aria-expanded", String(open));
+        renderCatalog();
+        return;
+      }
+      const navEl = t.closest("[data-nav]");
+      if (navEl) { e.preventDefault(); nav(navEl.dataset.nav); return; }
+      const c = t.closest("[data-cat]");
+      if (c) { catalog.cat = c.dataset.cat; catalog.sub = ""; catalog.armor = ""; renderCatalog(); return; }
+      const g = t.closest("[data-grade]");
+      if (g) { catalog.grade = g.dataset.grade; renderCatalog(); return; }
+      const a = t.closest("[data-armor]");
+      if (a) { catalog.armor = a.dataset.armor; catalog.sub = ""; renderCatalog(); return; }
+      const s = t.closest("[data-sub]");
+      if (s) { catalog.sub = s.dataset.sub; renderCatalog(); return; }
+      if (t.id === "clear-filters" || t.id === "clear-filters-inline") {
+        Object.assign(catalog, { cat: "", grade: "", armor: "", sub: "", q: "", onlyMarket: false, onlyComplete: false });
+        renderCatalog();
+        return;
+      }
+      if (t.dataset.step) {
+        e.preventDefault();
+        state.opts.count = Math.max(1, (Number(state.opts.count) || 1) + Number(t.dataset.step));
+        save(LS_OPTS, state.opts);
+        renderDetail();
+        return;
+      }
+      if (t.closest("input, label, select")) return;
+      const row = t.closest("tr[data-open]");
+      if (row) { openRecipe(row.dataset.open); return; }
+      const rb = t.closest("[data-recipe]");
+      if (rb) { openRecipe(rb.dataset.recipe); return; }
       const prodBtn = t.closest("[data-product]");
-      if (prodBtn) { pickProduct(prodBtn.dataset.product); window.scrollTo({ top: 0, behavior: "smooth" }); return; }
+      if (prodBtn) { openProduct(prodBtn.dataset.product); return; }
       if (t.dataset.path != null && !t.classList.contains("leaf")) {
         const p = t.dataset.path;
         state.collapsed.has(p) ? state.collapsed.delete(p) : state.collapsed.add(p);
@@ -677,6 +803,7 @@
         const next = { undefined: "buy", buy: "craft", craft: undefined }[state.modes[id]];
         if (next) state.modes[id] = next; else delete state.modes[id];
         save(LS_MODES, state.modes);
+        invalidate();
         renderDetail();
         return;
       }
@@ -684,6 +811,7 @@
         const o = state.overrides[t.dataset.reset];
         if (o?.shop) state.overrides[t.dataset.reset] = { shop: true }; else delete state.overrides[t.dataset.reset];
         save(LS_PRICES, state.overrides);
+        invalidate();
         rerender();
         return;
       }
@@ -691,36 +819,64 @@
         if (confirm("Usunąć wszystkie własne ceny i wrócić do tabeli?")) {
           state.overrides = {};
           save(LS_PRICES, state.overrides);
+          invalidate();
           rerender();
+          toast("Przywrócono ceny z tabeli");
         }
       }
     });
 
+    // missing-panel open/close is remembered
+    document.addEventListener("toggle", (e) => {
+      if (e.target.classList?.contains("missing-box")) { catalog.missingOpen = e.target.open; save(LS_CATALOG, catalog); }
+    }, true);
+
+    // Enter in a price field commits it
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && e.target.matches?.(".price-input")) e.target.blur();
+    });
+
     document.addEventListener("change", (e) => {
       const t = e.target;
-      if (t.dataset.price) {
-        setPrice(t.dataset.price, t.dataset.col, t.value);
+      if (t.dataset.both) {
+        if (t.value === "") return;
+        setBoth(t.dataset.both, t.value);
+        invalidate();
         rerender();
+        toast(`Zapisano cenę: ${itemName(t.dataset.both)}`);
+      } else if (t.dataset.price) {
+        setPrice(t.dataset.price, t.dataset.col, t.value);
+        invalidate();
+        rerender();
+        toast(`Zapisano cenę: ${itemName(t.dataset.price)}`);
       } else if (t.dataset.shop) {
         setShop(t.dataset.shop, t.checked);
+        invalidate();
         rerender();
       } else if (t.id === "count") {
         state.opts.count = Math.max(1, Math.floor(Number(t.value) || 1));
         save(LS_OPTS, state.opts); renderDetail();
       } else if (t.id === "strategy") {
-        state.opts.strategy = t.value; save(LS_OPTS, state.opts); renderDetail();
+        state.opts.strategy = t.value; save(LS_OPTS, state.opts); invalidate(); renderDetail();
       } else if (t.id === "opt-recipe") {
-        state.opts.recipeCost = t.checked; save(LS_OPTS, state.opts); renderDetail();
+        state.opts.recipeCost = t.checked; save(LS_OPTS, state.opts); invalidate(); renderDetail();
       } else if (t.id === "opt-shop") {
-        state.opts.useShop = t.checked; save(LS_OPTS, state.opts); renderDetail();
+        state.opts.useShop = t.checked; save(LS_OPTS, state.opts); invalidate(); renderDetail();
+      } else if (t.id === "only-market") {
+        catalog.onlyMarket = t.checked; renderCatalog();
+      } else if (t.id === "only-complete") {
+        catalog.onlyComplete = t.checked; renderCatalog();
+      } else if (t.id === "catalog-sort") {
+        catalog.sort = t.value; renderCatalog();
       }
     });
+    let qTimer;
+    $("#catalog-search").addEventListener("input", (e) => {
+      clearTimeout(qTimer);
+      qTimer = setTimeout(() => { catalog.q = e.target.value; renderCatalog(); }, 120);
+    });
     $("#price-search").addEventListener("input", renderPrices);
-    $("#catalog-search").value = catalog.q || "";
-    $("#catalog-search").addEventListener("input", (e) => { catalog.q = e.target.value; renderCatalog(); });
-    $("#sub-filter").addEventListener("change", (e) => { catalog.sub = e.target.value; renderCatalog(); });
-    $("#catalog-sort").value = catalog.sort;
-    $("#catalog-sort").addEventListener("change", (e) => { catalog.sort = e.target.value; renderCatalog(); });
+    window.addEventListener("hashchange", route);
   }
 
   // ---------- init ----------
@@ -732,6 +888,7 @@
     state.items = data.items;
     state.recipes = data.recipes;
     for (const r of state.recipes) {
+      state.recipeById.set(r.id, r);
       if (!state.byProduct.has(r.productId)) state.byProduct.set(r.productId, []);
       state.byProduct.get(r.productId).push(r);
       for (const ing of r.ingredients) {
@@ -740,31 +897,20 @@
       }
     }
     const byName = new Map(Object.values(state.items).map((it) => [norm(it.name), it.id]));
-    const unmatched = [];
     for (const p of prices.prices) {
-      const id = byName.get(norm(p.name));
+      let id = byName.get(norm(p.name));
       if (!id) {
         // market item not used in any recipe (e.g. enchant scrolls) — keep it for the prices view
-        const pid = "m:" + norm(p.name).replace(/ /g, "-");
-        state.items[pid] = { id: pid, name: p.name };
-        state.market[pid] = { buy: p.buy, sell: p.sell, last: p.last, change: p.change, base: p.base, alias: p.alias };
-        unmatched.push(p.name);
-        continue;
+        id = "m:" + norm(p.name).replace(/ /g, "-");
+        state.items[id] = { id, name: p.name };
       }
       state.market[id] = { buy: p.buy, sell: p.sell, last: p.last, change: p.change, base: p.base, alias: p.alias };
     }
-    if (unmatched.length) console.info("Market items not used in recipes:", unmatched);
-    state.meta = { prices, data };
-    $("#meta").textContent = `Server: ${prices.server} · ceny z ${prices.updated} · ${state.byProduct.size} itemów do craftu`;
-    $("#prices-meta").textContent = `Tabela „Server: ${prices.server}”, aktualizacja ${prices.updated}. Sklep NPC = standardowa cena itemu (default price) z lineage2wiki.org.`;
+    $("#meta").textContent = `Server ${prices.server} · ceny z ${prices.updated}`;
+    $("#prices-meta").textContent = `Tabela „Server: ${prices.server}”, aktualizacja ${prices.updated}. Sklep NPC = standardowa cena itemu z lineage2wiki.org.`;
 
     bind();
-    const fromHash = () => {
-      const m = location.hash.match(/r=(\d+)/);
-      if (m && Number(m[1]) !== state.selected && state.recipes.some((r) => r.id === Number(m[1]))) pick(m[1]);
-    };
-    window.addEventListener("hashchange", fromHash);
-    fromHash();
+    route();
   }
 
   init().catch((e) => {

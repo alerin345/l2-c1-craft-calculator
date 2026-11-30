@@ -2,6 +2,8 @@
 
 Static craft calculator for Lineage 2 Chronicle 1 (Harbingers of War).
 
+- Catalog is the home page: sidebar filters (category, grade, heavy/light/robe, sub-type), sorting by profit, and a panel that asks for the most impactful missing prices.
+- Global search in the header (press `/`), each item has its own page (`#r=<recipe id>`) with a craft-or-buy verdict and inline inputs for missing prices.
 - Search any craftable item and see its full material tree.
 - Catalog of all craftable weapons, armor, jewelry, arrows, shots and materials with filters by type, sub-type and grade, plus per-unit craft cost.
 - Two cost columns: **Skup** (buying materials through buy orders at *MAX Buy*) and **Kupno** (buying directly from the market at *MIN Sell*).

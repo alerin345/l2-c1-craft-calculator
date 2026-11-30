@@ -4,115 +4,132 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>L2 C1 Craft Calculator</title>
-  <meta name="description" content="Kalkulator craftu Lineage 2 C1 — koszt materiałów przy skupie (MAX Buy) i zwykłym kupnie (MIN Sell).">
+  <meta name="description" content="Kalkulator craftu Lineage 2 C1 — koszt materiałów przy skupie (MAX Buy), zwykłym kupnie (MIN Sell) i w sklepie NPC.">
   <link rel="icon" href="icons/etc_recipe_blue_i00.png">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="top">
-    <div class="brand">
-      <span class="logo">⚒</span>
+    <a class="brand" href="#" data-nav="catalog">
+      <img class="logo" src="icons/etc_recipe_blue_i00.png" alt="">
       <div>
-        <h1>Craft Calculator <span class="chip">C1</span></h1>
-        <p class="sub" id="meta">Ładowanie danych…</p>
+        <div class="title">Craft Calculator <span class="chip">C1</span></div>
+        <div class="sub" id="meta">Ładowanie danych…</div>
       </div>
+    </a>
+
+    <div class="search-wrap">
+      <span class="search-ico" aria-hidden="true">⌕</span>
+      <input id="search" type="search" autocomplete="off" spellcheck="false"
+             placeholder="Szukaj itemu… (np. Steel, Mithril Shirt, Blacksmith's Frame)" aria-label="Szukaj itemu">
+      <kbd class="kbd">/</kbd>
+      <ul id="results" class="results" role="listbox"></ul>
     </div>
+
     <nav class="tabs" role="tablist">
-      <button class="tab active" data-view="calc" role="tab">Kalkulator</button>
-      <button class="tab" data-view="catalog" role="tab">Katalog</button>
-      <button class="tab" data-view="prices" role="tab">Ceny</button>
+      <button class="tab" data-nav="catalog" role="tab">Katalog</button>
+      <button class="tab" data-nav="prices" role="tab">Ceny</button>
     </nav>
   </header>
 
   <main>
-    <section id="view-calc" class="view">
-      <div class="search-wrap">
-        <input id="search" type="search" autocomplete="off" spellcheck="false"
-               placeholder="Szukaj itemu do craftu… (np. Steel, Crafted Leather, Blacksmith's Frame)">
-        <div class="filters">
-          <label>Grade
-            <select id="grade-filter">
-              <option value="">wszystkie</option>
-              <option value="none">NG</option>
-              <option value="d">D</option>
-              <option value="c">C</option>
-              <option value="b">B</option>
-              <option value="a">A</option>
-              <option value="s">S</option>
-            </select>
-          </label>
-          <label class="check"><input type="checkbox" id="only-priced"> tylko z ceną rynkową</label>
-        </div>
-        <ul id="results" class="results" role="listbox"></ul>
-      </div>
+    <!-- Catalog (home) -->
+    <section id="view-catalog" class="view">
+      <div class="catalog-layout">
+        <button class="btn filters-toggle" id="filters-toggle" aria-expanded="false" aria-controls="filters">Filtry</button>
+        <aside class="sidebar" id="filters">
+          <div class="side-block">
+            <div class="side-title">Kategoria</div>
+            <div class="cat-list" id="cat-list"></div>
+          </div>
+          <div class="side-block">
+            <div class="side-title">Grade</div>
+            <div class="chips" id="grade-chips"></div>
+          </div>
+          <div class="side-block" id="armor-block">
+            <div class="side-title">Typ zbroi</div>
+            <div class="chips" id="armor-chips"></div>
+          </div>
+          <div class="side-block" id="sub-block">
+            <div class="side-title">Rodzaj</div>
+            <div class="chips" id="sub-chips"></div>
+          </div>
+          <div class="side-block">
+            <label class="check"><input type="checkbox" id="only-market"> tylko z ceną rynkową produktu</label>
+            <label class="check"><input type="checkbox" id="only-complete"> tylko z pełnym kosztem</label>
+          </div>
+          <button class="btn ghost full" id="clear-filters">Wyczyść filtry</button>
+        </aside>
 
-      <div id="detail" class="detail hidden"></div>
-      <div id="empty" class="empty">
-        <p>Wpisz nazwę itemu, który chcesz scraftować.</p>
-        <p class="muted">Kalkulator liczy koszt materiałów dwoma sposobami:</p>
-        <ul class="muted legend-list">
-          <li><b class="c-buy">Skup</b> — kupujesz matsy przez wystawienie skupu po cenie <b>MAX Buy</b>.</li>
-          <li><b class="c-sell">Kupno</b> — kupujesz matsy od razu z rynku po cenie <b>MIN Sell</b>.</li>
-        </ul>
+        <div class="results-pane">
+          <div class="results-head">
+            <div>
+              <h1 class="h1">Katalog craftu</h1>
+              <p class="muted small" id="catalog-meta"></p>
+            </div>
+            <div class="results-tools">
+              <input id="catalog-search" type="search" placeholder="Filtruj listę…" aria-label="Filtruj listę">
+              <select id="catalog-sort" aria-label="Sortowanie">
+                <option value="grade">Sortuj: grade, poziom</option>
+                <option value="name">Sortuj: nazwa</option>
+                <option value="profit">Sortuj: zysk</option>
+                <option value="roi">Sortuj: zysk %</option>
+                <option value="sell">Sortuj: koszt (kupno)</option>
+                <option value="buy">Sortuj: koszt (skup)</option>
+                <option value="shop">Sortuj: cena NPC</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="missing-panel"></div>
+
+          <div class="table-scroll">
+            <table class="grid catalog" id="catalog-table">
+              <thead><tr>
+                <th>Item</th>
+                <th class="num hide-sm">Lvl</th>
+                <th class="num grp-buy" title="Koszt 1 szt. przy matsach kupionych przez skup (MAX Buy)">Koszt (skup)</th>
+                <th class="num grp-sell" title="Koszt 1 szt. przy matsach kupionych z rynku (MIN Sell)">Koszt (kupno)</th>
+                <th class="num" title="Cena produktu na rynku (MIN Sell)">Rynek</th>
+                <th class="num" title="Rynek − koszt (kupno)">Zysk</th>
+                <th class="num grp-shop hide-sm" title="Standardowa cena w sklepie NPC">NPC</th>
+              </tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <p class="muted small legend">
+            <span class="missing">*</span> koszt niepełny — brakuje ceny części składników (liczone jako 0).
+            Koszt uwzględnia szansę craftu i najtańszy wariant receptury.
+          </p>
+        </div>
       </div>
     </section>
 
-    <section id="view-catalog" class="view hidden">
-      <div class="prices-head">
-        <div>
-          <h2>Katalog craftu</h2>
-          <p class="muted" id="catalog-meta"></p>
-        </div>
-        <div class="prices-actions">
-          <input id="catalog-search" type="search" placeholder="Filtruj po nazwie…">
-        </div>
-      </div>
-      <div class="chips" id="cat-chips"></div>
-      <div class="catalog-filters">
-        <div class="chips" id="grade-chips"></div>
-        <div class="chips" id="armor-chips"></div>
-        <label>Rodzaj <select id="sub-filter"></select></label>
-        <label>Sortuj
-          <select id="catalog-sort">
-            <option value="grade">grade, poziom</option>
-            <option value="name">nazwa</option>
-            <option value="buy">koszt (skup)</option>
-            <option value="sell">koszt (kupno)</option>
-            <option value="shop">cena sklepu NPC</option>
-            <option value="profit">zysk (rynek − kupno)</option>
-          </select>
-        </label>
-      </div>
-      <div class="table-scroll">
-        <table class="grid catalog" id="catalog-table">
-          <thead><tr>
-            <th>Item</th><th>Typ</th><th>Staty</th><th class="num">Lvl</th><th class="num">Szansa</th>
-            <th class="num grp-buy">Koszt / szt. (skup)</th><th class="num grp-sell">Koszt / szt. (kupno)</th>
-            <th class="num grp-shop">Sklep NPC</th><th class="num">Rynek (MIN Sell)</th>
-          </tr></thead>
-          <tbody></tbody>
-        </table>
-      </div>
-      <p class="muted small">* koszt niepełny — brak ceny części składników (np. kryształów, gemstone'ów). Uzupełnij w zakładce Ceny. Kliknij wiersz, aby otworzyć kalkulator.</p>
+    <!-- Item detail -->
+    <section id="view-item" class="view hidden">
+      <button class="back" data-nav="catalog">← Katalog</button>
+      <div id="detail"></div>
     </section>
 
+    <!-- Prices -->
     <section id="view-prices" class="view hidden">
-      <div class="prices-head">
+      <div class="results-head">
         <div>
-          <h2>Ceny rynkowe</h2>
-          <p class="muted" id="prices-meta"></p>
+          <h1 class="h1">Ceny</h1>
+          <p class="muted small" id="prices-meta"></p>
         </div>
-        <div class="prices-actions">
-          <input id="price-search" type="search" placeholder="Filtruj…">
+        <div class="results-tools">
+          <input id="price-search" type="search" placeholder="Szukaj dowolnego itemu…">
           <button id="reset-prices" class="btn ghost">Przywróć ceny z tabeli</button>
         </div>
       </div>
-      <p class="muted small">Zmiany zapisują się w przeglądarce (localStorage). Puste pole = brak ceny.</p>
+      <p class="muted small">Zmiany zapisują się w tej przeglądarce. Puste pole = brak ceny. Złota ramka = cena zmieniona przez Ciebie.
+        Zaznacz „w sklepie”, jeśli item można kupić u NPC — wtedy kalkulator weźmie cenę sklepu, gdy jest niższa.</p>
       <div class="table-scroll">
         <table class="grid" id="prices-table">
           <thead><tr>
-            <th>Item</th><th class="num">MAX Buy (skup)</th><th class="num">MIN Sell (kupno)</th>
-            <th class="num">Zmiana</th><th class="num">Last</th><th class="num">NPC</th><th></th>
+            <th>Item</th><th class="num grp-buy">MAX Buy (skup)</th><th class="num grp-sell">MIN Sell (kupno)</th>
+            <th class="num hide-sm">Zmiana</th><th class="num hide-sm">Last</th><th class="num grp-shop">Sklep NPC</th><th></th>
           </tr></thead>
           <tbody></tbody>
         </table>
@@ -125,6 +142,7 @@
     · Ceny: tabela „Server: Legacy” (made by Aynix), odczytana OCR
   </footer>
 
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="app.js"></script>
 </body>
 </html>
