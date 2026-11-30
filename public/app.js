@@ -473,7 +473,9 @@
     return parts.join(" · ");
   }
 
-  const catalog = Object.assign({ cat: "", grade: "", sub: "", sort: "grade", q: "" }, load("l2c1craft.catalog.v1", {}));
+  const ARMOR_TYPES = { heavy: "Heavy", light: "Light", magic: "Robe" };
+  const armorTypeOf = (sub) => (sub && /-(heavy|light|magic)$/.exec(sub)?.[1]) || "";
+  const catalog = Object.assign({ cat: "", grade: "", armor: "", sub: "", sort: "grade", q: "" }, load("l2c1craft.catalog.v1", {}));
 
   /** Cost of one finished product from a recipe (with success rate), in column col. */
   function craftCost(recipe, col, memo) {
@@ -519,8 +521,18 @@
     const all = catalogRows();
     const q = norm(catalog.q || "");
     const byCat = all.filter((r) => !catalog.cat || r.cat === catalog.cat);
-    const byGrade = byCat.filter((r) => !catalog.grade || r.grade === catalog.grade);
-    // sub-type options depend on chosen category and grade
+    const byGradeAll = byCat.filter((r) => !catalog.grade || r.grade === catalog.grade);
+    // heavy / light / robe — only for armor (chest, legs, full body)
+    const armorVisible = !catalog.cat || catalog.cat === "armor";
+    if (!armorVisible) catalog.armor = "";
+    const byGrade = byGradeAll.filter((r) => !catalog.armor || armorTypeOf(r.sub) === catalog.armor);
+    $("#armor-chips").innerHTML = armorVisible
+      ? ["", ...Object.keys(ARMOR_TYPES)].map((a) => {
+        const n = a ? byGradeAll.filter((r) => armorTypeOf(r.sub) === a).length : byGradeAll.length;
+        return `<button class="chip-btn ${catalog.armor === a ? "active" : ""}" data-armor="${a}" title="${a ? "zbroje typu " + ARMOR_TYPES[a] + " (góra, dół, full)" : ""}">${a ? ARMOR_TYPES[a] : "Każdy typ zbroi"}<span class="cnt">${n}</span></button>`;
+      }).join("")
+      : "";
+    // sub-type options depend on chosen category, grade and armor type
     const subs = [...new Set(byGrade.map((r) => r.sub).filter(Boolean))]
       .sort((a, b) => (SUB_LABEL[a] || a).localeCompare(SUB_LABEL[b] || b));
     if (catalog.sub && !subs.includes(catalog.sub)) catalog.sub = "";
@@ -648,6 +660,7 @@
       const chip = t.closest(".chip-btn");
       if (chip && chip.dataset.cat != null) { catalog.cat = chip.dataset.cat; catalog.sub = ""; renderCatalog(); return; }
       if (chip && chip.dataset.grade != null) { catalog.grade = chip.dataset.grade; renderCatalog(); return; }
+      if (chip && chip.dataset.armor != null) { catalog.armor = chip.dataset.armor; renderCatalog(); return; }
       const openRow = t.closest("tr[data-open]");
       if (openRow) { showView("calc"); pick(openRow.dataset.open); window.scrollTo({ top: 0 }); return; }
       if (t.dataset.recipe) { pick(t.dataset.recipe); return; }
