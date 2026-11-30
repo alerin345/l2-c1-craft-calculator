@@ -1,0 +1,26 @@
+# L2 C1 Craft Calculator
+
+Static craft calculator for Lineage 2 Chronicle 1 (Harbingers of War).
+
+- Search any craftable item and see its full material tree.
+- Two cost columns: **Skup** (buying materials through buy orders at *MAX Buy*) and **Kupno** (buying directly from the market at *MIN Sell*).
+- NPC shop column: the item's standard (default) price, plus a per-item "available in shop" toggle so the calculator can buy it from the NPC when cheaper.
+- Intermediate materials are crafted or bought automatically (whichever is cheaper) or forced per item.
+- Shopping list, editable prices (saved in the browser), "used in" links.
+
+## Data
+
+- `public/data/recipes.json` — recipes, ingredients and item info scraped from [lineage2wiki.org/c1](https://lineage2wiki.org/c1/recipe/).
+- `public/data/prices.json` — market prices from the "Server: Legacy" table (updated 30.11), transcribed with OCR.
+
+The scraper lives in `scraper/` and is intentionally git-ignored. Run it locally with `python scraper/scrape.py --icons` to regenerate the data.
+
+## Run locally
+
+```
+npx serve public
+```
+
+## Deploy
+
+Pushing to `main` deploys to Vercel (static site, output directory `public`).

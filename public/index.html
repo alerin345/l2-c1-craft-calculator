@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>L2 C1 Craft Calculator</title>
+  <meta name="description" content="Kalkulator craftu Lineage 2 C1 — koszt materiałów przy skupie (MAX Buy) i zwykłym kupnie (MIN Sell).">
+  <link rel="icon" href="icons/etc_recipe_blue_i00.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="logo">⚒</span>
+      <div>
+        <h1>Craft Calculator <span class="chip">C1</span></h1>
+        <p class="sub" id="meta">Ładowanie danych…</p>
+      </div>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-view="calc" role="tab">Kalkulator</button>
+      <button class="tab" data-view="prices" role="tab">Ceny</button>
+    </nav>
+  </header>
+
+  <main>
+    <section id="view-calc" class="view">
+      <div class="search-wrap">
+        <input id="search" type="search" autocomplete="off" spellcheck="false"
+               placeholder="Szukaj itemu do craftu… (np. Steel, Crafted Leather, Blacksmith's Frame)">
+        <div class="filters">
+          <label>Grade
+            <select id="grade-filter">
+              <option value="">wszystkie</option>
+              <option value="none">NG</option>
+              <option value="d">D</option>
+              <option value="c">C</option>
+              <option value="b">B</option>
+              <option value="a">A</option>
+              <option value="s">S</option>
+            </select>
+          </label>
+          <label class="check"><input type="checkbox" id="only-priced"> tylko z ceną rynkową</label>
+        </div>
+        <ul id="results" class="results" role="listbox"></ul>
+      </div>
+
+      <div id="detail" class="detail hidden"></div>
+      <div id="empty" class="empty">
+        <p>Wpisz nazwę itemu, który chcesz scraftować.</p>
+        <p class="muted">Kalkulator liczy koszt materiałów dwoma sposobami:</p>
+        <ul class="muted legend-list">
+          <li><b class="c-buy">Skup</b> — kupujesz matsy przez wystawienie skupu po cenie <b>MAX Buy</b>.</li>
+          <li><b class="c-sell">Kupno</b> — kupujesz matsy od razu z rynku po cenie <b>MIN Sell</b>.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="view-prices" class="view hidden">
+      <div class="prices-head">
+        <div>
+          <h2>Ceny rynkowe</h2>
+          <p class="muted" id="prices-meta"></p>
+        </div>
+        <div class="prices-actions">
+          <input id="price-search" type="search" placeholder="Filtruj…">
+          <button id="reset-prices" class="btn ghost">Przywróć ceny z tabeli</button>
+        </div>
+      </div>
+      <p class="muted small">Zmiany zapisują się w przeglądarce (localStorage). Puste pole = brak ceny.</p>
+      <div class="table-scroll">
+        <table class="grid" id="prices-table">
+          <thead><tr>
+            <th>Item</th><th class="num">MAX Buy (skup)</th><th class="num">MIN Sell (kupno)</th>
+            <th class="num">Zmiana</th><th class="num">Last</th><th class="num">NPC</th><th></th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    Receptury: <a href="https://lineage2wiki.org/c1/recipe/" target="_blank" rel="noopener">lineage2wiki.org/c1</a>
+    · Ceny: tabela „Server: Legacy” (made by Aynix), odczytana OCR
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
