@@ -20,6 +20,7 @@
     modes: load(LS_MODES, {}),      // id -> "buy" | "craft"
     opts: Object.assign({ count: 1, strategy: "auto", recipeCost: false, useShop: true }, load(LS_OPTS, {})),
     view: "catalog",
+    shopTowns: {},        // id -> [town] where an NPC shop sells it (duals.json)
     selected: null,       // recipe id
     collapsed: new Set(),
   };
@@ -63,13 +64,13 @@
 
   // ---------- labels ----------
   const CAT_LABEL = {
-    weapon: "Broń", armor: "Zbroja", jewelry: "Biżuteria", arrow: "Strzały",
+    weapon: "Broń", dual: "Duale", armor: "Zbroja", jewelry: "Biżuteria", arrow: "Strzały",
     shots: "Shoty", material: "Materiały", other: "Inne",
   };
-  const CAT_ICON = { weapon: "⚔", armor: "🛡", jewelry: "💍", arrow: "➶", shots: "✦", material: "⛏", other: "…" };
+  const CAT_ICON = { weapon: "⚔", dual: "⚔", armor: "🛡", jewelry: "💍", arrow: "➶", shots: "✦", material: "⛏", other: "…" };
   const SUB_LABEL = {
     "sword-1h": "Miecz 1H", "sword-2h": "Miecz 2H", "blunt-1h": "Obuch 1H", "blunt-2h": "Obuch 2H",
-    dagger: "Sztylet", bow: "Łuk", pole: "Drzewcowa", dualfist: "Pięści", etc: "Magiczna",
+    dagger: "Sztylet", bow: "Łuk", pole: "Drzewcowa", dualfist: "Pięści", etc: "Magiczna", dual: "Dual",
     "chest-heavy": "Góra heavy", "legs-heavy": "Dół heavy", "onepiece-heavy": "Full heavy",
     "chest-light": "Góra light", "legs-light": "Dół light", "onepiece-light": "Full light",
     "chest-magic": "Góra robe", "legs-magic": "Dół robe", "onepiece-magic": "Full robe",
@@ -103,7 +104,12 @@
 
   // ---------- prices ----------
   const shopPrice = (id) => state.items[id]?.price || null;
-  const inShop = (id) => !!state.overrides[id]?.shop;
+  /** Towns whose NPC shop sells the item (known from data) — such items default to "in shop". */
+  const shopTowns = (id) => state.shopTowns[id] || null;
+  const inShop = (id) => {
+    const o = state.overrides[id];
+    return o && "shop" in o ? !!o.shop : !!shopTowns(id);
+  };
   function marketPrice(id, col) {
     const o = state.overrides[id];
     if (o && Object.prototype.hasOwnProperty.call(o, col)) return o[col];
@@ -139,7 +145,7 @@
   }
   function setShop(id, on) {
     const o = Object.assign({}, state.overrides[id]);
-    if (on) o.shop = true; else delete o.shop;
+    if (on === !!shopTowns(id)) delete o.shop; else o.shop = on;
     if (Object.keys(o).length) state.overrides[id] = o; else delete state.overrides[id];
     save(LS_PRICES, state.overrides);
   }
@@ -391,7 +397,7 @@
           <div><div class="item-name">${esc(r.it.name)} ${gradeHtml(r.grade)}</div>
           <div class="item-sub">${esc(typeLabel(r.it))}${r.it.stats ? " · " + statsHtml(r.it) : ""}${r.rates.some((x) => x < 100) ? ` · szansa ${r.rates.join("/")}%` : ""}</div></div>
         </div></td>
-        <td class="num hide-sm muted">${r.level}</td>
+        <td class="num hide-sm muted">${r.recipe.kind === "dual" ? "BS" : r.level}</td>
         ${costCell(r.cost.buy, "c-buy")}
         ${costCell(r.cost.sell, "c-sell")}
         <td class="num">${r.market != null ? fmt(r.market) : '<span class="muted">—</span>'}</td>
@@ -503,7 +509,9 @@
           <h1 class="h1">${esc(prod.name)} ${gradeHtml(prod.grade)}</h1>
           <div class="info">${prod.cat ? `<span class="pill">${esc(CAT_LABEL[prod.cat] || "")}</span>${prod.sub && !["material", "arrow", "etcitem"].includes(prod.sub) ? `<span class="pill">${esc(typeLabel(prod))}</span>` : ""}` : ""}
             ${prod.stats ? `<span class="stats">${statsHtml(prod)}</span>` : ""}</div>
-          <div class="info muted">${esc(recipe.name)} · Create Item lvl ${recipe.level} · ${recipe.mp} MP${recipe.productQty > 1 ? ` · ${recipe.productQty} szt. z craftu` : ""}</div>
+          <div class="info muted">${recipe.kind === "dual"
+            ? `Blacksmith: 2 miecze + kryształy · miecze ze sklepu NPC liczone po cenie bazowej (0% podatku)${recipe.adena ? ` · w C1 alternatywnie ${fmt(recipe.adena)} adena zamiast kryształów` : ""}`
+            : `${esc(recipe.name)} · Create Item lvl ${recipe.level} · ${recipe.mp} MP${recipe.productQty > 1 ? ` · ${recipe.productQty} szt. z craftu` : ""}`}</div>
         </div>
       </div>
 
@@ -631,7 +639,7 @@
           ${iconHtml(it)}<span class="${hasRecipe ? "linkish" : ""}" ${hasRecipe ? `data-product="${id}" title="Otwórz recepturę"` : ""}>${esc(it.name)}</span>${modeBtn}
         </div></td>
         <td class="num">${fmtQty(Math.round(q * 100) / 100)}</td>
-        <td class="num hide-sm ${inShop(id) ? "c-shop" : "muted"}">${fmt(shopPrice(id))}</td>
+        <td class="num hide-sm ${inShop(id) ? "c-shop" : "muted"}"${shopTowns(id) ? ` title="Sklep NPC: ${esc(shopTowns(id).join(", "))}"` : ""}>${fmt(shopPrice(id))}</td>
         ${cell("buy", rb, parentUse.buy)}
         ${cell("sell", rs, parentUse.sell)}
       </tr>`);
@@ -691,7 +699,7 @@
       <td class="num"><input class="price-input ${over("buy")}" type="number" min="0" inputmode="numeric" data-price="${id}" data-col="buy" value="${val("buy")}" placeholder="—"></td>
       <td class="num"><input class="price-input ${over("sell")}" type="number" min="0" inputmode="numeric" data-price="${id}" data-col="sell" value="${val("sell")}" placeholder="—"></td>
       ${extra}
-      <td class="num">${shop ? `<label class="check shop-check" title="Zaznacz, jeśli item można kupić u NPC"><span class="c-shop">${fmt(shop)}</span> <input type="checkbox" data-shop="${id}" ${inShop(id) ? "checked" : ""}> w sklepie</label>` : '<span class="muted">—</span>'}</td>
+      <td class="num">${shop ? `<label class="check shop-check" title="${shopTowns(id) ? `Sklep NPC (0% podatku): ${esc(shopTowns(id).join(", "))}` : "Zaznacz, jeśli item można kupić u NPC"}"><span class="c-shop">${fmt(shop)}</span> <input type="checkbox" data-shop="${id}" ${inShop(id) ? "checked" : ""}> w sklepie</label>` : '<span class="muted">—</span>'}</td>
       <td class="num">${Object.keys(o).some((k) => k !== "shop") ? `<button class="link-btn" data-reset="${id}">reset</button>` : ""}</td>
     </tr>`;
   }
@@ -809,7 +817,7 @@
       }
       if (t.dataset.reset) {
         const o = state.overrides[t.dataset.reset];
-        if (o?.shop) state.overrides[t.dataset.reset] = { shop: true }; else delete state.overrides[t.dataset.reset];
+        if (o && "shop" in o) state.overrides[t.dataset.reset] = { shop: o.shop }; else delete state.overrides[t.dataset.reset];
         save(LS_PRICES, state.overrides);
         invalidate();
         rerender();
@@ -881,12 +889,18 @@
 
   // ---------- init ----------
   async function init() {
-    const [data, prices] = await Promise.all([
+    const [data, prices, duals] = await Promise.all([
       fetch("data/recipes.json").then((r) => r.json()),
       fetch("data/prices.json").then((r) => r.json()),
+      fetch("data/duals.json").then((r) => r.json()).catch(() => null),
     ]);
     state.items = data.items;
     state.recipes = data.recipes;
+    if (duals) {
+      for (const [id, it] of Object.entries(duals.items)) state.items[id] = Object.assign({}, it, state.items[id]);
+      state.shopTowns = duals.shops || {};
+      state.recipes = state.recipes.concat(duals.recipes);
+    }
     for (const r of state.recipes) {
       state.recipeById.set(r.id, r);
       if (!state.byProduct.has(r.productId)) state.byProduct.set(r.productId, []);
