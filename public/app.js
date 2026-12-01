@@ -103,9 +103,24 @@
   }
 
   // ---------- prices ----------
-  const shopPrice = (id) => state.items[id]?.price || null;
-  /** Towns whose NPC shop sells the item (known from data) — such items default to "in shop". */
+  /** Item's default (base) price; selling to NPC gives half of it. */
+  const basePrice = (id) => state.items[id]?.price || null;
+  /** Town shops selling the item: [{town, rate}] sorted cheapest first; such items default to "in shop". */
   const shopTowns = (id) => state.shopTowns[id] || null;
+  /** Price in a town shop: base price plus the town markup (lineage2wiki city_rate), castle tax 0%. */
+  const townPrice = (id, t) => Math.round(basePrice(id) * (1 + t.rate / 100));
+  /** Town used for the item's shop price: the user's pick, otherwise the cheapest one. */
+  function chosenTown(id) {
+    const towns = shopTowns(id);
+    if (!towns) return null;
+    const pick = state.overrides[id]?.town;
+    return towns.find((t) => t.town === pick) || towns.reduce((a, b) => (townPrice(id, b) < townPrice(id, a) ? b : a));
+  }
+  function shopPrice(id) {
+    const t = chosenTown(id);
+    return t ? townPrice(id, t) : basePrice(id);
+  }
+  const townsTitle = (id) => shopTowns(id).map((t) => `${t.town} ${fmt(townPrice(id, t))} (+${t.rate}%)`).join(", ");
   const inShop = (id) => {
     const o = state.overrides[id];
     return o && "shop" in o ? !!o.shop : !!shopTowns(id);
@@ -142,6 +157,12 @@
   function setBoth(id, raw) {
     setPrice(id, "buy", raw);
     setPrice(id, "sell", raw);
+  }
+  function setTown(id, town) {
+    const o = Object.assign({}, state.overrides[id]);
+    if (town) o.town = town; else delete o.town;
+    if (Object.keys(o).length) state.overrides[id] = o; else delete state.overrides[id];
+    save(LS_PRICES, state.overrides);
   }
   function setShop(id, on) {
     const o = Object.assign({}, state.overrides[id]);
@@ -578,7 +599,7 @@
           <div class="info">${prod.cat ? `<span class="pill">${esc(CAT_LABEL[prod.cat] || "")}</span>${prod.sub && !["material", "arrow", "etcitem"].includes(prod.sub) ? `<span class="pill">${esc(typeLabel(prod))}</span>` : ""}` : ""}
             ${prod.stats ? `<span class="stats">${statsHtml(prod)}</span>` : ""}</div>
           <div class="info muted">${recipe.kind === "dual"
-            ? `Blacksmith: 2 miecze + kryształy · miecze ze sklepu NPC liczone po cenie bazowej (0% podatku)${recipe.adena ? ` · w C1 alternatywnie ${fmt(recipe.adena)} adena zamiast kryształów` : ""}`
+            ? `Blacksmith: 2 miecze + kryształy · miecze ze sklepu NPC z najtańszego miasta (narzut miasta, podatek zamku 0%; miasto zmienisz w „Ceny składników”)${recipe.adena ? ` · w C1 alternatywnie ${fmt(recipe.adena)} adena zamiast kryształów` : ""}`
             : `${esc(recipe.name)} · Create Item lvl ${recipe.level} · ${recipe.mp} MP${recipe.productQty > 1 ? ` · ${recipe.productQty} szt. z craftu` : ""}`}</div>
         </div>
       </div>
@@ -613,7 +634,7 @@
           <div class="row">Skup (MAX Buy) <b>${fmt(prodBuy)}</b></div>
           ${pm?.last != null ? `<div class="row">Ostatnia transakcja <b>${fmt(pm.last)}</b></div>` : ""}
           <div class="row"><span class="c-shop">Sklep NPC</span> <b>${fmt(shop)}</b></div>
-          <div class="row">Sprzedaż do NPC <b>${shop ? fmt(shop / 2) : "—"}</b></div>
+          <div class="row">Sprzedaż do NPC <b>${basePrice(recipe.productId) ? fmt(basePrice(recipe.productId) / 2) : "—"}</b></div>
         </div>
         ${crystalCard(prod, cost)}
       </div>
@@ -727,7 +748,7 @@
           ${iconHtml(it)}<span class="${hasRecipe ? "linkish" : ""}" ${hasRecipe ? `data-product="${id}" title="Otwórz recepturę"` : ""}>${esc(it.name)}</span>${modeBtn}
         </div></td>
         <td class="num">${fmtQty(Math.round(q * 100) / 100)}</td>
-        <td class="num hide-sm ${inShop(id) ? "c-shop" : "muted"}"${shopTowns(id) ? ` title="Sklep NPC: ${esc(shopTowns(id).join(", "))}"` : ""}>${fmt(shopPrice(id))}</td>
+        <td class="num hide-sm ${inShop(id) ? "c-shop" : "muted"}"${shopTowns(id) ? ` title="Sklep NPC: ${esc(townsTitle(id))}"` : ""}>${fmt(shopPrice(id))}${chosenTown(id) ? `<div class="muted small">${esc(chosenTown(id).town)}</div>` : ""}</td>
         ${cell("buy", rb, parentUse.buy)}
         ${cell("sell", rs, parentUse.sell)}
       </tr>`);
@@ -787,9 +808,21 @@
       <td class="num"><input class="price-input ${over("buy")}" type="number" min="0" inputmode="numeric" data-price="${id}" data-col="buy" value="${val("buy")}" placeholder="—"></td>
       <td class="num"><input class="price-input ${over("sell")}" type="number" min="0" inputmode="numeric" data-price="${id}" data-col="sell" value="${val("sell")}" placeholder="—"></td>
       ${extra}
-      <td class="num">${shop ? `<label class="check shop-check" title="${shopTowns(id) ? `Sklep NPC (0% podatku): ${esc(shopTowns(id).join(", "))}` : "Zaznacz, jeśli item można kupić u NPC"}"><span class="c-shop">${fmt(shop)}</span> <input type="checkbox" data-shop="${id}" ${inShop(id) ? "checked" : ""}> w sklepie</label>` : '<span class="muted">—</span>'}</td>
-      <td class="num">${Object.keys(o).some((k) => k !== "shop") ? `<button class="link-btn" data-reset="${id}">reset</button>` : ""}</td>
+      <td class="num">${shop ? `<label class="check shop-check" title="${shopTowns(id) ? `Sklep NPC (narzut miasta, podatek zamku 0%): ${esc(townsTitle(id))}` : "Zaznacz, jeśli item można kupić u NPC"}"><span class="c-shop">${fmt(shop)}</span> <input type="checkbox" data-shop="${id}" ${inShop(id) ? "checked" : ""}> w sklepie</label>${townSelect(id)}` : '<span class="muted">—</span>'}</td>
+      <td class="num">${Object.keys(o).some((k) => k !== "shop" && k !== "town") ? `<button class="link-btn" data-reset="${id}">reset</button>` : ""}</td>
     </tr>`;
+  }
+
+  /** Town picker for items sold in several town shops; default = cheapest. */
+  function townSelect(id) {
+    const towns = shopTowns(id);
+    if (!towns || towns.length < 2) return towns ? `<div class="muted small">${esc(towns[0].town)}</div>` : "";
+    const pick = state.overrides[id]?.town || "";
+    const cheapest = towns.reduce((a, b) => (townPrice(id, b) < townPrice(id, a) ? b : a));
+    return `<select class="town-select" data-town="${id}" aria-label="Miasto sklepu dla ${esc(itemName(id))}">
+      <option value="" ${pick ? "" : "selected"}>najtaniej: ${esc(cheapest.town)}</option>
+      ${towns.map((t) => `<option value="${esc(t.town)}" ${pick === t.town ? "selected" : ""}>${esc(t.town)} ${fmt(townPrice(id, t))} (+${t.rate}%)</option>`).join("")}
+    </select>`;
   }
 
   function ingredientPriceTable(recipe, memo) {
@@ -907,7 +940,9 @@
       }
       if (t.dataset.reset) {
         const o = state.overrides[t.dataset.reset];
-        if (o && "shop" in o) state.overrides[t.dataset.reset] = { shop: o.shop }; else delete state.overrides[t.dataset.reset];
+        const keep = {};
+        for (const k of ["shop", "town"]) if (o && k in o) keep[k] = o[k];
+        if (Object.keys(keep).length) state.overrides[t.dataset.reset] = keep; else delete state.overrides[t.dataset.reset];
         save(LS_PRICES, state.overrides);
         invalidate();
         rerender();
@@ -947,6 +982,11 @@
         invalidate();
         rerender();
         toast(`Zapisano cenę: ${itemName(t.dataset.price)}`);
+      } else if (t.dataset.town) {
+        setTown(t.dataset.town, t.value);
+        invalidate();
+        rerender();
+        toast(`${itemName(t.dataset.town)}: ${t.value || "najtańsze miasto"}`);
       } else if (t.dataset.shop) {
         setShop(t.dataset.shop, t.checked);
         invalidate();

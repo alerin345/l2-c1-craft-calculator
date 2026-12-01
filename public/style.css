@@ -312,3 +312,4 @@ details.section[open] > summary h2::before { transform: rotate(90deg); }
 /* crystallize columns: only in the dual-sword view */
 .catalog:not(.show-cry) .col-cry { display: none; }
 .col-cry .grade { margin-left: 4px; }
+.town-select { display: block; margin: 4px 0 0 auto; max-width: 220px; font: inherit; font-size: 12px; padding: 2px 4px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; }
