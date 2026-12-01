@@ -59,6 +59,15 @@
             <div class="side-title">Rodzaj</div>
             <div class="chips" id="sub-chips"></div>
           </div>
+          <div class="side-block" id="strategy-block">
+            <div class="side-title" title="Jak liczyć składniki, które da się scraftować (np. miecze do duali)">Półprodukty</div>
+            <select id="strategy-side" class="side-select">
+              <option value="auto">auto (taniej)</option>
+              <option value="craft">craftuj wszystko</option>
+              <option value="buy">kupuj gotowe</option>
+            </select>
+            <p class="muted small strategy-warn hidden">Wymuszony tryb — składniki nie są brane z najtańszego źródła.</p>
+          </div>
           <div class="side-block">
             <label class="check"><input type="checkbox" id="only-market"> tylko z ceną rynkową produktu</label>
             <label class="check"><input type="checkbox" id="only-complete"> tylko z pełnym kosztem</label>

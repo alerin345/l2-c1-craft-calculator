@@ -458,7 +458,12 @@
 
     $("#catalog-table").classList.toggle("show-cry", catalog.cat === "dual");
     const incomplete = rows.filter((r) => r.cost.sell.missing).length;
-    $("#catalog-meta").textContent = `${rows.length} itemów${incomplete ? ` · ${incomplete} z niepełnym kosztem` : ""}`;
+    const forced = state.opts.strategy !== "auto";
+    $("#catalog-meta").textContent = `${rows.length} itemów${incomplete ? ` · ${incomplete} z niepełnym kosztem` : ""}` +
+      (forced ? ` · półprodukty: ${state.opts.strategy === "craft" ? "craftuj wszystko" : "kupuj gotowe"}` : "");
+    $("#strategy-side").value = state.opts.strategy;
+    $("#strategy-block").classList.toggle("warn", forced);
+    $("#strategy-block .strategy-warn").classList.toggle("hidden", !forced);
     renderMissingPanel(rows);
 
     const costCell = (c, cls) => `<td class="num ${cls}">${fmt(c.unit)}${c.missing ? '<span class="missing" title="brak ceny części składników">*</span>' : ""}</td>`;
@@ -906,6 +911,7 @@
       if (s) { catalog.sub = s.dataset.sub; renderCatalog(); return; }
       if (t.id === "clear-filters" || t.id === "clear-filters-inline") {
         Object.assign(catalog, { cat: "", grade: "", armor: "", sub: "", src: "", q: "", onlyMarket: false, onlyComplete: false });
+        if (state.opts.strategy !== "auto") { state.opts.strategy = "auto"; save(LS_OPTS, state.opts); invalidate(); }
         renderCatalog();
         return;
       }
@@ -994,8 +1000,8 @@
       } else if (t.id === "count") {
         state.opts.count = Math.max(1, Math.floor(Number(t.value) || 1));
         save(LS_OPTS, state.opts); renderDetail();
-      } else if (t.id === "strategy") {
-        state.opts.strategy = t.value; save(LS_OPTS, state.opts); invalidate(); renderDetail();
+      } else if (t.id === "strategy" || t.id === "strategy-side") {
+        state.opts.strategy = t.value; save(LS_OPTS, state.opts); invalidate(); rerender();
       } else if (t.id === "opt-recipe") {
         state.opts.recipeCost = t.checked; save(LS_OPTS, state.opts); invalidate(); renderDetail();
       } else if (t.id === "opt-shop") {

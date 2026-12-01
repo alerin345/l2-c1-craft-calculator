@@ -313,3 +313,6 @@ details.section[open] > summary h2::before { transform: rotate(90deg); }
 .catalog:not(.show-cry) .col-cry { display: none; }
 .col-cry .grade { margin-left: 4px; }
 .town-select { display: block; margin: 4px 0 0 auto; max-width: 220px; font: inherit; font-size: 12px; padding: 2px 4px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; }
+.side-select { width: 100%; font: inherit; padding: 6px 8px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; }
+#strategy-block.warn .side-select { border-color: var(--gold); }
+.strategy-warn { margin: 6px 0 0; }
