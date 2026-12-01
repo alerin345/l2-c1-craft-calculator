@@ -25,7 +25,7 @@
     collapsed: new Set(),
   };
   const catalog = Object.assign(
-    { cat: "", grade: "", armor: "", sub: "", sort: "grade", q: "", onlyMarket: false, onlyComplete: false, missingOpen: true },
+    { cat: "", grade: "", armor: "", sub: "", src: "", sort: "grade", sortDual: "cry", q: "", onlyMarket: false, onlyComplete: false, missingOpen: true },
     load(LS_CATALOG, {}),
   );
 
@@ -331,6 +331,7 @@
       const profit = market != null ? market - cost.sell.unit : null;
       const cry = crystalsOf(it);
       rows.push({
+        swordSrc: cost.sell.recipe.kind === "dual" ? swordSources(cost.sell.recipe, memo) : null,
         cry,
         cryUnit: cry ? { buy: cost.buy.unit / cry.qty, sell: cost.sell.unit / cry.qty } : null,
         cryMarket: cry ? priceFor(cry.id, "sell").value : null,
@@ -347,6 +348,18 @@
     catalogCache = rows;
     return rows;
   }
+
+  /** Where the swords of a dual come from in the "sell" column: "shop" | "craft" | "mixed" | "other". */
+  function swordSources(recipe, memo) {
+    const crystalIds = new Set(Object.values(CRYSTAL_ID));
+    const kinds = new Set(recipe.ingredients.filter((i) => !crystalIds.has(i.id)).map((i) => {
+      const r = memo.get("sell:" + i.id) || evalItem(i.id, "sell", memo);
+      return r.decision === "craft" ? "craft" : r.price.source === "shop" ? "shop" : "other";
+    }));
+    if (kinds.size === 1) return [...kinds][0];
+    return kinds.has("other") ? "other" : "mixed";
+  }
+  const SRC_LABEL = { shop: "Ze sklepu NPC", craft: "Z matsów (craft)", mixed: "Sklep + craft" };
 
   function chip(attr, value, label, count, active, extra = "") {
     return `<button class="chip-btn ${active ? "active" : ""}" data-${attr}="${esc(value)}" ${extra}>${label}${count != null ? `<span class="cnt">${count}</span>` : ""}</button>`;
@@ -382,7 +395,17 @@
         Object.keys(ARMOR_TYPES).map((a) => chip("armor", a, ARMOR_TYPES[a],
           byGrade.filter((r) => armorTypeOf(r.sub) === a).length, catalog.armor === a)).join("");
     }
-    const byArmor = byGrade.filter((r) => !catalog.armor || armorTypeOf(r.sub) === catalog.armor);
+    const byArmor0 = byGrade.filter((r) => !catalog.armor || armorTypeOf(r.sub) === catalog.armor);
+
+    const srcVisible = catalog.cat === "dual";
+    if (!srcVisible) catalog.src = "";
+    $("#src-block").classList.toggle("hidden", !srcVisible);
+    if (srcVisible) {
+      $("#src-chips").innerHTML = chip("src", "", "Każde", null, !catalog.src) +
+        Object.keys(SRC_LABEL).map((s) => chip("src", s, SRC_LABEL[s],
+          byArmor0.filter((r) => r.swordSrc === s).length, catalog.src === s)).join("");
+    }
+    const byArmor = byArmor0.filter((r) => !catalog.src || r.swordSrc === catalog.src);
 
     const subs = [...new Set(byArmor.map((r) => r.sub).filter(Boolean))]
       .sort((a, b) => SUB_ORDER.indexOf(a) - SUB_ORDER.indexOf(b));
@@ -408,7 +431,9 @@
       profit: (a, b) => nullLast(a.profit, false) - nullLast(b.profit, false),
       roi: (a, b) => nullLast(a.roi, false) - nullLast(b.roi, false),
     };
-    rows.sort(sorters[catalog.sort] || sorters.grade);
+    // the Duale view keeps its own sort (default: price per crystal)
+    const sortKey = catalog.cat === "dual" ? catalog.sortDual : catalog.sort;
+    rows.sort(sorters[sortKey] || sorters.grade);
 
     $("#catalog-table").classList.toggle("show-cry", catalog.cat === "dual");
     const incomplete = rows.filter((r) => r.cost.sell.missing).length;
@@ -433,13 +458,13 @@
       </tr>`;
     }).join("") || `<tr><td colspan="9" class="empty-row">Brak itemów dla wybranych filtrów. <button class="link-btn" id="clear-filters-inline">Wyczyść filtry</button></td></tr>`;
 
-    const active = [catalog.cat, catalog.grade, catalog.armor, catalog.sub, catalog.onlyMarket, catalog.onlyComplete].filter(Boolean).length;
+    const active = [catalog.cat, catalog.grade, catalog.armor, catalog.src, catalog.sub, catalog.onlyMarket, catalog.onlyComplete].filter(Boolean).length;
     const summary = [catalog.cat && CAT_LABEL[catalog.cat], catalog.grade && GRADE_LABEL[catalog.grade],
-      catalog.armor && ARMOR_TYPES[catalog.armor], catalog.sub && subLabel(catalog.sub)].filter(Boolean).join(" · ");
+      catalog.armor && ARMOR_TYPES[catalog.armor], catalog.src && SRC_LABEL[catalog.src], catalog.sub && subLabel(catalog.sub)].filter(Boolean).join(" · ");
     $("#filters-toggle").innerHTML = `Filtry${active ? `<span class="cnt">${esc(summary || active)}</span>` : ""} ${$("#filters").classList.contains("open") ? "▴" : "▾"}`;
     $("#only-market").checked = catalog.onlyMarket;
     $("#only-complete").checked = catalog.onlyComplete;
-    $("#catalog-sort").value = catalog.sort;
+    $("#catalog-sort").value = sortKey;
     if (document.activeElement !== $("#catalog-search")) $("#catalog-search").value = catalog.q || "";
     // keep the URL and header tab in step with the dual filter (sidebar can switch it too)
     const want = catalog.cat === "dual" ? "#duale" : "";
@@ -842,10 +867,12 @@
       if (g) { catalog.grade = g.dataset.grade; renderCatalog(); return; }
       const a = t.closest("[data-armor]");
       if (a) { catalog.armor = a.dataset.armor; catalog.sub = ""; renderCatalog(); return; }
+      const src = t.closest("[data-src]");
+      if (src) { catalog.src = src.dataset.src; renderCatalog(); return; }
       const s = t.closest("[data-sub]");
       if (s) { catalog.sub = s.dataset.sub; renderCatalog(); return; }
       if (t.id === "clear-filters" || t.id === "clear-filters-inline") {
-        Object.assign(catalog, { cat: "", grade: "", armor: "", sub: "", q: "", onlyMarket: false, onlyComplete: false });
+        Object.assign(catalog, { cat: "", grade: "", armor: "", sub: "", src: "", q: "", onlyMarket: false, onlyComplete: false });
         renderCatalog();
         return;
       }
@@ -938,7 +965,8 @@
       } else if (t.id === "only-complete") {
         catalog.onlyComplete = t.checked; renderCatalog();
       } else if (t.id === "catalog-sort") {
-        catalog.sort = t.value; renderCatalog();
+        if (catalog.cat === "dual") catalog.sortDual = t.value; else catalog.sort = t.value;
+        renderCatalog();
       }
     });
     let qTimer;
