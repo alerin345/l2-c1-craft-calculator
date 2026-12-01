@@ -227,18 +227,29 @@
       if (Number(m[1]) !== state.selected) { state.selected = Number(m[1]); state.collapsed.clear(); }
       show("item");
     } else if (h === "#ceny") show("prices");
-    else show("catalog");
+    else {
+      if (h === "#duale") Object.assign(catalog, { cat: "dual", sub: "", armor: "" });
+      show("catalog");
+    }
+  }
+  function updateTabs() {
+    const active = state.view === "catalog" && catalog.cat === "dual" ? "duals" : state.view;
+    document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.nav === active));
   }
   function show(view) {
     state.view = view;
     for (const v of ["catalog", "item", "prices"]) $("#view-" + v).classList.toggle("hidden", v !== view);
-    document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.nav === view));
     if (view === "catalog") renderCatalog();
     else if (view === "item") { renderDetail(); window.scrollTo({ top: 0 }); }
     else renderPrices();
+    updateTabs();
   }
   function nav(view) {
-    const hash = view === "prices" ? "#ceny" : "";
+    // "Duale" is the catalog filtered to dual swords; "Katalog" leaves that filter
+    if (view === "duals") Object.assign(catalog, { cat: "dual", sub: "", armor: "" });
+    else if (view === "catalog" && catalog.cat === "dual") catalog.cat = "";
+    const hash = view === "prices" ? "#ceny" : view === "duals" ? "#duale" : "";
+    view = view === "duals" ? "catalog" : view;
     if (location.hash === hash || (!hash && !location.hash)) show(view);
     else location.hash = hash;
   }
@@ -414,6 +425,12 @@
     $("#only-complete").checked = catalog.onlyComplete;
     $("#catalog-sort").value = catalog.sort;
     if (document.activeElement !== $("#catalog-search")) $("#catalog-search").value = catalog.q || "";
+    // keep the URL and header tab in step with the dual filter (sidebar can switch it too)
+    const want = catalog.cat === "dual" ? "#duale" : "";
+    if (location.hash !== want && (location.hash === "" || location.hash === "#duale")) {
+      history.replaceState(null, "", want || location.pathname + location.search);
+    }
+    updateTabs();
     save(LS_CATALOG, catalog);
   }
 
