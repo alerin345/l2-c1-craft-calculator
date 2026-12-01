@@ -103,6 +103,7 @@
   }
 
   // ---------- prices ----------
+  const ADENA_ID = "57"; // Blacksmith fee in dual exchanges, always worth 1
   /** Item's default (base) price; selling to NPC gives half of it. */
   const basePrice = (id) => state.items[id]?.price || null;
   /** Town shops selling the item: [{town, rate}] sorted cheapest first; such items default to "in shop". */
@@ -133,6 +134,7 @@
   }
   /** Price used for calculation in a column: {value, source: market|fallback|shop|null} */
   function priceFor(id, col) {
+    if (id === ADENA_ID) return { value: 1, source: "market" };
     const other = col === "buy" ? "sell" : "buy";
     let value = marketPrice(id, col), source = value != null ? "market" : null;
     if (value == null) {
@@ -373,7 +375,7 @@
   /** Where the swords of a dual come from in the "sell" column: "shop" | "craft" | "mixed" | "other". */
   function swordSources(recipe, memo) {
     const crystalIds = new Set(Object.values(CRYSTAL_ID));
-    const kinds = new Set(recipe.ingredients.filter((i) => !crystalIds.has(i.id)).map((i) => {
+    const kinds = new Set(recipe.ingredients.filter((i) => !crystalIds.has(i.id) && i.id !== ADENA_ID).map((i) => {
       const r = memo.get("sell:" + i.id) || evalItem(i.id, "sell", memo);
       return r.decision === "craft" ? "craft" : r.price.source === "shop" ? "shop" : "other";
     }));
@@ -604,7 +606,7 @@
           <div class="info">${prod.cat ? `<span class="pill">${esc(CAT_LABEL[prod.cat] || "")}</span>${prod.sub && !["material", "arrow", "etcitem"].includes(prod.sub) ? `<span class="pill">${esc(typeLabel(prod))}</span>` : ""}` : ""}
             ${prod.stats ? `<span class="stats">${statsHtml(prod)}</span>` : ""}</div>
           <div class="info muted">${recipe.kind === "dual"
-            ? `Blacksmith: 2 miecze + kryształy · miecze ze sklepu NPC z najtańszego miasta (narzut miasta, podatek zamku 0%; miasto zmienisz w „Ceny składników”)${recipe.adena ? ` · w C1 alternatywnie ${fmt(recipe.adena)} adena zamiast kryształów` : ""}`
+            ? `Blacksmith (multisell z lineage2wiki C1): 2 miecze + adena · miecze ze sklepu NPC z najtańszego miasta (narzut miasta, podatek zamku 0%; miasto zmienisz w „Ceny składników”)`
             : `${esc(recipe.name)} · Create Item lvl ${recipe.level} · ${recipe.mp} MP${recipe.productQty > 1 ? ` · ${recipe.productQty} szt. z craftu` : ""}`}</div>
         </div>
       </div>
@@ -832,7 +834,7 @@
 
   function ingredientPriceTable(recipe, memo) {
     const ids = new Set([recipe.productId]);
-    walkTree(recipe, memo, (id) => ids.add(id));
+    walkTree(recipe, memo, (id) => { if (id !== ADENA_ID) ids.add(id); });
     const sorted = [...ids].sort((a, b) => (a === recipe.productId ? -1 : b === recipe.productId ? 1 : itemName(a).localeCompare(itemName(b))));
     return `<table class="grid">
       <thead><tr><th>Item</th><th class="num grp-buy">MAX Buy (skup)</th><th class="num grp-sell">MIN Sell (kupno)</th><th class="num grp-shop">Sklep NPC</th><th></th></tr></thead>
