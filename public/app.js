@@ -150,6 +150,14 @@
     save(LS_PRICES, state.overrides);
   }
 
+  // ---------- crystallize ----------
+  const CRYSTAL_ID = { d: "1458", c: "1459", b: "1460", a: "1461", s: "1462" };
+  /** What crystallizing one `it` yields: {id, qty} or null. */
+  function crystalsOf(it) {
+    const id = it && it.crystals && CRYSTAL_ID[it.grade];
+    return id ? { id, qty: it.crystals } : null;
+  }
+
   // ---------- crafting math ----------
   function bestRecipe(id) {
     const list = state.byProduct.get(id);
@@ -321,7 +329,11 @@
       }
       const market = marketPrice(pid, "sell");
       const profit = market != null ? market - cost.sell.unit : null;
+      const cry = crystalsOf(it);
       rows.push({
+        cry,
+        cryUnit: cry ? { buy: cost.buy.unit / cry.qty, sell: cost.sell.unit / cry.qty } : null,
+        cryMarket: cry ? priceFor(cry.id, "sell").value : null,
         it, pid, cost, recipe: cost.sell.recipe,
         grade: it.grade || "none", cat: it.cat || "other", sub: it.sub || "",
         level: Math.min(...list.map((r) => r.level)),
@@ -391,11 +403,14 @@
       buy: (a, b) => a.cost.buy.unit - b.cost.buy.unit,
       sell: (a, b) => a.cost.sell.unit - b.cost.sell.unit,
       shop: (a, b) => (b.shop || 0) - (a.shop || 0),
+      // incomplete costs are understated, so they go after the complete ones
+      cry: (a, b) => (a.cost.sell.missing ? 1 : 0) - (b.cost.sell.missing ? 1 : 0) || nullLast(a.cryUnit?.sell) - nullLast(b.cryUnit?.sell),
       profit: (a, b) => nullLast(a.profit, false) - nullLast(b.profit, false),
       roi: (a, b) => nullLast(a.roi, false) - nullLast(b.roi, false),
     };
     rows.sort(sorters[catalog.sort] || sorters.grade);
 
+    $("#catalog-table").classList.toggle("show-cry", catalog.cat === "dual");
     const incomplete = rows.filter((r) => r.cost.sell.missing).length;
     $("#catalog-meta").textContent = `${rows.length} itemów${incomplete ? ` · ${incomplete} z niepełnym kosztem` : ""}`;
     renderMissingPanel(rows);
@@ -413,9 +428,10 @@
         ${costCell(r.cost.sell, "c-sell")}
         <td class="num">${r.market != null ? fmt(r.market) : '<span class="muted">—</span>'}</td>
         <td class="num ${profitCls}">${r.profit != null ? fmtSigned(r.profit) + (r.cost.sell.missing ? "*" : "") : "—"}</td>
+        ${cryCells(r)}
         <td class="num c-shop hide-sm">${fmt(r.shop)}</td>
       </tr>`;
-    }).join("") || `<tr><td colspan="7" class="empty-row">Brak itemów dla wybranych filtrów. <button class="link-btn" id="clear-filters-inline">Wyczyść filtry</button></td></tr>`;
+    }).join("") || `<tr><td colspan="9" class="empty-row">Brak itemów dla wybranych filtrów. <button class="link-btn" id="clear-filters-inline">Wyczyść filtry</button></td></tr>`;
 
     const active = [catalog.cat, catalog.grade, catalog.armor, catalog.sub, catalog.onlyMarket, catalog.onlyComplete].filter(Boolean).length;
     const summary = [catalog.cat && CAT_LABEL[catalog.cat], catalog.grade && GRADE_LABEL[catalog.grade],
@@ -432,6 +448,16 @@
     }
     updateTabs();
     save(LS_CATALOG, catalog);
+  }
+
+  function cryCells(r) {
+    if (!r.cry) return `<td class="num col-cry muted">—</td><td class="num col-cry muted">—</td>`;
+    const u = r.cryUnit, m = r.cryMarket, star = r.cost.sell.missing ? "*" : "";
+    const cls = m == null ? "" : u.sell <= m ? "pos" : "neg";
+    const title = `skup: ${fmt(u.buy, 1)} / cry · kupno: ${fmt(u.sell, 1)} / cry` +
+      (m != null ? ` · ${itemName(r.cry.id)} na rynku: ${fmt(m)}` : ` · brak ceny ${itemName(r.cry.id)}`);
+    return `<td class="num col-cry">${fmt(r.cry.qty)}${gradeHtml(r.grade)}</td>
+      <td class="num col-cry ${cls}" title="${esc(title)}">${fmt(u.sell, 1)}${star}</td>`;
   }
 
   function renderMissingPanel(rows) {
@@ -564,6 +590,7 @@
           <div class="row"><span class="c-shop">Sklep NPC</span> <b>${fmt(shop)}</b></div>
           <div class="row">Sprzedaż do NPC <b>${shop ? fmt(shop / 2) : "—"}</b></div>
         </div>
+        ${crystalCard(prod, cost)}
       </div>
 
       <div class="section-title">
@@ -602,6 +629,25 @@
       ${usedIn.length ? `<div class="section-title"><h2>Używany do craftu</h2></div>
         <div class="used-in">${usedIn.map((it) => `<button data-product="${it.id}">${iconHtml(it)}${esc(it.name)} ${gradeHtml(it.grade)}</button>`).join("")}</div>` : ""}
     `;
+  }
+
+  /** Card: what crystallizing the product gives and the resulting price per crystal. */
+  function crystalCard(prod, cost) {
+    const cry = crystalsOf(prod);
+    if (!cry) return "";
+    const m = priceFor(cry.id, "sell").value;
+    const star = cost.sell.missing || cost.buy.missing ? '<span class="missing">*</span>' : "";
+    const per = (col) => cost[col].unit / cry.qty;
+    const cmp = (v) => (m == null ? "" : v <= m ? "pos" : "neg");
+    return `<div class="card">
+      <h3>Po crystallize</h3>
+      <div class="row">${iconHtml(state.items[cry.id])} ${esc(itemName(cry.id))} <b>${fmt(cry.qty)} szt.</b></div>
+      <div class="row">Cena za 1 cry (skup) <b class="${cmp(per("buy"))}">${fmt(per("buy"), 1)}${star}</b></div>
+      <div class="row">Cena za 1 cry (kupno) <b class="${cmp(per("sell"))}">${fmt(per("sell"), 1)}${star}</b></div>
+      <div class="row">Cry na rynku (MIN Sell) ${m != null ? `<b>${fmt(m)}</b>`
+        : `<input class="price-input" type="number" min="0" inputmode="numeric" placeholder="cena" data-both="${cry.id}" aria-label="Cena ${esc(itemName(cry.id))}">`}</div>
+      ${m != null ? `<div class="row">Wartość cry vs koszt (kupno) <b class="${cmp(per("sell"))}">${fmtSigned(m * cry.qty - cost.sell.unit)}</b></div>` : ""}
+    </div>`;
   }
 
   /** Visit every node in the tree: cb(id, qty, depth, path, rb, rs). */

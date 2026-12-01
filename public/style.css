@@ -308,3 +308,7 @@ details.section[open] > summary h2::before { transform: rotate(90deg); }
   .results-tools { width: 100%; }
   .card .big { font-size: 22px; }
 }
+
+/* crystallize columns: only in the dual-sword view */
+.catalog:not(.show-cry) .col-cry { display: none; }
+.col-cry .grade { margin-left: 4px; }
