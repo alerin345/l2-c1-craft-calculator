@@ -208,7 +208,8 @@
       stack.delete(id);
       craftUnit = sum / rec.productQty / (rec.rate / 100);
     }
-    const mode = state.modes[id] || state.opts.strategy;
+    // items sold in a town NPC shop always take the cheaper of shop/craft unless forced per item
+    const mode = state.modes[id] || (shopTowns(id) && inShop(id) ? "auto" : state.opts.strategy);
     let decision;
     if (p.value == null && !rec) decision = "missing";
     else if (!rec) decision = "buy";
@@ -354,7 +355,7 @@
       const profit = market != null ? market - cost.sell.unit : null;
       const cry = crystalsOf(it);
       rows.push({
-        swordSrc: cost.sell.recipe.kind === "dual" ? swordSources(cost.sell.recipe, memo) : null,
+        swordSrc: cost.sell.recipe.kind === "dual" ? swordSources(cost.sell.recipe) : null,
         cry,
         cryUnit: cry ? { buy: cost.buy.unit / cry.qty, sell: cost.sell.unit / cry.qty } : null,
         cryMarket: cry ? priceFor(cry.id, "sell").value : null,
@@ -372,15 +373,15 @@
     return rows;
   }
 
-  /** Where the swords of a dual come from in the "sell" column: "shop" | "craft" | "mixed" | "other". */
-  function swordSources(recipe, memo) {
-    const crystalIds = new Set(Object.values(CRYSTAL_ID));
-    const kinds = new Set(recipe.ingredients.filter((i) => !crystalIds.has(i.id) && i.id !== ADENA_ID).map((i) => {
-      const r = memo.get("sell:" + i.id) || evalItem(i.id, "sell", memo);
-      return r.decision === "craft" ? "craft" : r.price.source === "shop" ? "shop" : "other";
-    }));
-    if (kinds.size === 1) return [...kinds][0];
-    return kinds.has("other") ? "other" : "mixed";
+  /**
+   * Where the swords of a dual can come from: "shop" (both sold in a town NPC shop),
+   * "craft" (neither sold — craft from mats), "mixed" (one of each).
+   * Based on shop availability from lineage2wiki, not on the current pricing mode.
+   */
+  function swordSources(recipe) {
+    const kinds = new Set(recipe.ingredients.filter((i) => i.id !== ADENA_ID)
+      .map((i) => (shopTowns(i.id) ? "shop" : "craft")));
+    return kinds.size === 1 ? [...kinds][0] : "mixed";
   }
   const SRC_LABEL = { shop: "Ze sklepu NPC", craft: "Z matsów (craft)", mixed: "Sklep + craft" };
 
