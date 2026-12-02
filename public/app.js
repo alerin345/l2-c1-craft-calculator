@@ -8,6 +8,7 @@
   const LS_MODES = "l2c1craft.modes.v1";
   const LS_OPTS = "l2c1craft.opts.v1";
   const LS_CATALOG = "l2c1craft.catalog.v2";
+  const LS_CRY = "l2c1craft.crystals.v1";
 
   const state = {
     items: {},            // id -> {id,name,icon,price,grade,kind,cat,sub,stats}
@@ -86,7 +87,7 @@
   const GRADE_LABEL = { none: "NG", d: "D", c: "C", b: "B", a: "A", s: "S" };
   const ARMOR_TYPES = { heavy: "Heavy", light: "Light", magic: "Robe" };
   const armorTypeOf = (sub) => (sub && /-(heavy|light|magic)$/.exec(sub)?.[1]) || "";
-  const typeLabel = (it) => (it?.sub ? SUB_LABEL[it.sub] || it.sub : CAT_LABEL[it?.cat] || "");
+  const typeLabel = (it) => (it?.sub ? SUB_LABEL[it.sub] || it.sub : CAT_LABEL[it?.cat] || CAT_LABEL[it?.group] || "");
   function subLabel(sub) {
     if (catalog.armor && armorTypeOf(sub)) return SLOT_LABEL[sub.split("-")[0]] || SUB_LABEL[sub];
     return SUB_LABEL[sub] || sub;
@@ -259,29 +260,27 @@
       if (Number(m[1]) !== state.selected) { state.selected = Number(m[1]); state.collapsed.clear(); }
       show("item");
     } else if (h === "#ceny") show("prices");
+    else if (h === "#krysztaly") show("crystals");
     else {
       if (h === "#duale") Object.assign(catalog, { cat: "dual", sub: "", armor: "" });
       show("catalog");
     }
   }
   function updateTabs() {
-    const active = state.view === "catalog" && catalog.cat === "dual" ? "duals" : state.view;
-    document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.nav === active));
+    document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.nav === state.view));
   }
   function show(view) {
     state.view = view;
-    for (const v of ["catalog", "item", "prices"]) $("#view-" + v).classList.toggle("hidden", v !== view);
+    for (const v of ["catalog", "item", "crystals", "prices"]) $("#view-" + v).classList.toggle("hidden", v !== view);
     if (view === "catalog") renderCatalog();
     else if (view === "item") { renderDetail(); window.scrollTo({ top: 0 }); }
+    else if (view === "crystals") renderCrystals();
     else renderPrices();
     updateTabs();
   }
+  const VIEW_HASH = { catalog: "", crystals: "#krysztaly", prices: "#ceny" };
   function nav(view) {
-    // "Duale" is the catalog filtered to dual swords; "Katalog" leaves that filter
-    if (view === "duals") Object.assign(catalog, { cat: "dual", sub: "", armor: "" });
-    else if (view === "catalog" && catalog.cat === "dual") catalog.cat = "";
-    const hash = view === "prices" ? "#ceny" : view === "duals" ? "#duale" : "";
-    view = view === "duals" ? "catalog" : view;
+    const hash = VIEW_HASH[view] ?? "";
     if (location.hash === hash || (!hash && !location.hash)) show(view);
     else location.hash = hash;
   }
@@ -293,6 +292,7 @@
   function rerender() {
     if (state.view === "catalog") renderCatalog();
     else if (state.view === "item") renderDetail();
+    else if (state.view === "crystals") renderCrystals();
     else renderPrices();
   }
 
@@ -333,7 +333,7 @@
 
   // ---------- catalog ----------
   let catalogCache = null; // rows are recomputed only when prices/options change
-  function invalidate() { catalogCache = null; }
+  function invalidate() { catalogCache = null; cryCache = null; }
 
   function catalogRows() {
     if (catalogCache) return catalogCache;
@@ -861,6 +861,98 @@
     }).join("") || `<tr><td colspan="7" class="empty-row">Brak itemów.</td></tr>`;
   }
 
+  // ---------- crystallization view ----------
+  const cryView = Object.assign({ grade: "", src: "", q: "", incomplete: false }, load(LS_CRY, {}));
+  const CRY_SRC_LABEL = { shop: "Sklep NPC", dual: "Dual (Blacksmith)", craft: "Craft", market: "Rynek" };
+  let cryCache = null;
+
+  /** Every crystallizable item with its cheapest source and price per crystal. */
+  function crystalRows() {
+    if (cryCache) return cryCache;
+    const memo = new Map();
+    const rows = [];
+    for (const it of Object.values(state.items)) {
+      const cry = crystalsOf(it);
+      if (!cry) continue;
+      const r = evalItem(it.id, "sell", memo);
+      if (r.decision === "missing") continue; // no shop, no recipe, no market price: not obtainable here
+      const src = r.decision === "craft" ? (r.recipe.kind === "dual" ? "dual" : "craft")
+        : r.price.source === "shop" ? "shop" : "market";
+      const market = priceFor(cry.id, "sell").value;
+      const perCry = r.unit / cry.qty;
+      rows.push({ it, cry, src, unit: r.unit, perCry, market, missing: r.missing,
+        town: src === "shop" ? chosenTown(it.id)?.town : null, recipe: r.recipe });
+    }
+    rows.sort((a, b) => (a.missing ? 1 : 0) - (b.missing ? 1 : 0) || a.perCry - b.perCry);
+    cryCache = rows;
+    return rows;
+  }
+
+  function renderCrystals() {
+    const all = crystalRows();
+    const q = norm(cryView.q || "");
+    const complete = all.filter((r) => !r.missing);
+
+    // best price per crystal grade
+    const grades = GRADES.filter((g) => CRYSTAL_ID[g] && all.some((r) => r.it.grade === g));
+    // one card per crystal grade that has at least one item with a full cost
+    $("#cry-best").innerHTML = grades.map((g) => {
+      const best = complete.find((r) => r.it.grade === g);
+      if (!best) return "";
+      const cid = CRYSTAL_ID[g];
+      const m = priceFor(cid, "sell").value;
+      const marketHtml = m != null ? `rynek <b>${fmt(m)}</b>`
+        : `rynek <input class="price-input" type="number" min="0" inputmode="numeric" placeholder="cena" data-both="${cid}" aria-label="Cena ${esc(itemName(cid))}">`;
+      const diff = m != null ? best.perCry - m : null;
+      return `<div class="card cry-card ${diff == null ? "" : diff <= 0 ? "good" : "bad"}" data-cry-open="${best.it.id}">
+        <h3>${iconHtml(state.items[cid])} ${esc(itemName(cid))}</h3>
+        <div class="big">${fmt(best.perCry, 1)} <span class="unit">/ cry</span></div>
+        <div class="row">${iconHtml(best.it)} <span>${esc(best.it.name)} → ${fmt(best.cry.qty)} cry</span></div>
+        <div class="row muted small">${srcHtml(best)} · koszt ${fmt(best.unit)}</div>
+        <div class="row">${marketHtml}${diff != null ? ` · <b class="${diff <= 0 ? "pos" : "neg"}">${diff <= 0 ? "taniej" : "drożej"} o ${fmt(Math.abs(diff), 1)}</b>` : ""}</div>
+      </div>`;
+    }).join("");
+
+    const base = all.filter((r) => cryView.incomplete || !r.missing)
+      .filter((r) => !q || norm(r.it.name + " " + typeLabel(r.it)).includes(q));
+    $("#cry-grade-chips").innerHTML = chip("cgrade", "", "Każdy kryształ", null, !cryView.grade) +
+      grades.map((g) => chip("cgrade", g, `Kryształ ${GRADE_LABEL[g]}`, base.filter((r) => r.it.grade === g).length, cryView.grade === g)).join("");
+    const byGrade = base.filter((r) => !cryView.grade || r.it.grade === cryView.grade);
+    $("#cry-src-chips").innerHTML = chip("csrc", "", "Każde źródło", null, !cryView.src) +
+      Object.keys(CRY_SRC_LABEL).map((s) => chip("csrc", s, CRY_SRC_LABEL[s], byGrade.filter((r) => r.src === s).length, cryView.src === s)).join("");
+    const rows = byGrade.filter((r) => !cryView.src || r.src === cryView.src);
+
+    const hidden = all.length - complete.length;
+    $("#cry-meta").textContent = `${rows.length} itemów · posortowane od najtańszej ceny za kryształ` +
+      (!cryView.incomplete && hidden ? ` · ${hidden} ukrytych z niepełnym kosztem` : "") +
+      (state.opts.strategy !== "auto" ? ` · półprodukty: ${state.opts.strategy === "craft" ? "craftuj wszystko" : "kupuj gotowe"}` : "");
+
+    $("#cry-table tbody").innerHTML = rows.slice(0, 400).map((r) => {
+      const diff = r.market != null ? r.perCry - r.market : null;
+      const star = r.missing ? '<span class="missing">*</span>' : "";
+      return `<tr ${state.byProduct.has(r.it.id) ? `data-cry-open="${r.it.id}" tabindex="0"` : ""}>
+        <td><div class="item-cell">${iconHtml(r.it)}<div><div class="item-name">${esc(r.it.name)} ${gradeHtml(r.it.grade)}</div>
+          <div class="item-sub">${esc(typeLabel(r.it))}</div></div></div></td>
+        <td>${srcHtml(r)}</td>
+        <td class="num">${fmt(r.cry.qty)}${gradeHtml(r.it.grade)}</td>
+        <td class="num">${fmt(r.unit)}${star}</td>
+        <td class="num"><b>${fmt(r.perCry, 1)}</b>${star}</td>
+        <td class="num ${diff == null ? "muted" : diff <= 0 ? "pos" : "neg"}">${diff == null ? "—" : (diff > 0 ? "+" : "") + fmt(diff, 1)}</td>
+      </tr>`;
+    }).join("") || `<tr><td colspan="6" class="empty-row">Brak itemów dla wybranych filtrów.</td></tr>`;
+
+    $("#cry-incomplete").checked = cryView.incomplete;
+    if (document.activeElement !== $("#cry-search")) $("#cry-search").value = cryView.q || "";
+    save(LS_CRY, cryView);
+  }
+
+  function srcHtml(r) {
+    if (r.src === "shop") return `<span class="tag shop">NPC</span> ${esc(r.town || "")}`;
+    if (r.src === "dual") return `<span class="tag craft">dual</span> Blacksmith`;
+    if (r.src === "craft") return `<span class="tag craft">craft</span> ${r.recipe?.rate < 100 ? `${r.recipe.rate}%` : ""}`;
+    return `<span class="tag">rynek</span>`;
+  }
+
   // ---------- events ----------
   function bind() {
     const search = $("#search");
@@ -908,6 +1000,10 @@
       if (g) { catalog.grade = g.dataset.grade; renderCatalog(); return; }
       const a = t.closest("[data-armor]");
       if (a) { catalog.armor = a.dataset.armor; catalog.sub = ""; renderCatalog(); return; }
+      const cg = t.closest("[data-cgrade]");
+      if (cg) { cryView.grade = cg.dataset.cgrade; renderCrystals(); return; }
+      const cs = t.closest("[data-csrc]");
+      if (cs) { cryView.src = cs.dataset.csrc; renderCrystals(); return; }
       const src = t.closest("[data-src]");
       if (src) { catalog.src = src.dataset.src; renderCatalog(); return; }
       const s = t.closest("[data-sub]");
@@ -926,6 +1022,8 @@
         return;
       }
       if (t.closest("input, label, select")) return;
+      const co = t.closest("[data-cry-open]");
+      if (co && state.byProduct.has(co.dataset.cryOpen)) { openProduct(co.dataset.cryOpen); return; }
       const row = t.closest("tr[data-open]");
       if (row) { openRecipe(row.dataset.open); return; }
       const rb = t.closest("[data-recipe]");
@@ -1009,6 +1107,8 @@
         state.opts.recipeCost = t.checked; save(LS_OPTS, state.opts); invalidate(); renderDetail();
       } else if (t.id === "opt-shop") {
         state.opts.useShop = t.checked; save(LS_OPTS, state.opts); invalidate(); renderDetail();
+      } else if (t.id === "cry-incomplete") {
+        cryView.incomplete = t.checked; renderCrystals();
       } else if (t.id === "only-market") {
         catalog.onlyMarket = t.checked; renderCatalog();
       } else if (t.id === "only-complete") {
@@ -1024,22 +1124,36 @@
       qTimer = setTimeout(() => { catalog.q = e.target.value; renderCatalog(); }, 120);
     });
     $("#price-search").addEventListener("input", renderPrices);
+    let cqTimer;
+    $("#cry-search").addEventListener("input", (e) => {
+      clearTimeout(cqTimer);
+      cqTimer = setTimeout(() => { cryView.q = e.target.value; renderCrystals(); }, 120);
+    });
     window.addEventListener("hashchange", route);
   }
 
   // ---------- init ----------
   async function init() {
-    const [data, prices, duals] = await Promise.all([
+    const [data, prices, duals, crystals] = await Promise.all([
       fetch("data/recipes.json").then((r) => r.json()),
       fetch("data/prices.json").then((r) => r.json()),
       fetch("data/duals.json").then((r) => r.json()).catch(() => null),
+      fetch("data/crystals.json").then((r) => r.json()).catch(() => null),
     ]);
     state.items = data.items;
     state.recipes = data.recipes;
+    // extra sources only fill in fields the item does not have yet (e.g. crystals, group)
+    const mergeItems = (src) => {
+      for (const [id, it] of Object.entries(src)) state.items[id] = Object.assign({}, it, state.items[id]);
+    };
     if (duals) {
-      for (const [id, it] of Object.entries(duals.items)) state.items[id] = Object.assign({}, it, state.items[id]);
-      state.shopTowns = duals.shops || {};
+      mergeItems(duals.items);
+      Object.assign(state.shopTowns, duals.shops);
       state.recipes = state.recipes.concat(duals.recipes);
+    }
+    if (crystals) {
+      mergeItems(crystals.items);
+      Object.assign(state.shopTowns, crystals.shops);
     }
     for (const r of state.recipes) {
       state.recipeById.set(r.id, r);

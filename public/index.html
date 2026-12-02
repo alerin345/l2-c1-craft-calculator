@@ -28,7 +28,7 @@
 
     <nav class="tabs" role="tablist">
       <button class="tab" data-nav="catalog" role="tab">Katalog</button>
-      <button class="tab" data-nav="duals" role="tab">Duale</button>
+      <button class="tab" data-nav="crystals" role="tab">Krystalizacja</button>
       <button class="tab" data-nav="prices" role="tab">Ceny</button>
     </nav>
   </header>
@@ -126,6 +126,42 @@
     <section id="view-item" class="view hidden">
       <button class="back" data-nav="catalog">← Katalog</button>
       <div id="detail"></div>
+    </section>
+
+    <!-- Crystallization: cheapest price per crystal -->
+    <section id="view-crystals" class="view hidden">
+      <div class="results-head">
+        <div>
+          <h1 class="h1">Krystalizacja — najtańszy kryształ</h1>
+          <p class="muted small" id="cry-meta"></p>
+        </div>
+        <div class="results-tools">
+          <input id="cry-search" type="search" placeholder="Filtruj itemy…" aria-label="Filtruj itemy">
+        </div>
+      </div>
+      <div class="cry-best" id="cry-best"></div>
+      <div class="cry-filters">
+        <div class="chips" id="cry-grade-chips" role="group" aria-label="Grade kryształu"></div>
+        <div class="chips" id="cry-src-chips" role="group" aria-label="Źródło itemu"></div>
+        <label class="check"><input type="checkbox" id="cry-incomplete"> pokaż z niepełnym kosztem</label>
+      </div>
+      <div class="table-scroll">
+        <table class="grid" id="cry-table">
+          <thead><tr>
+            <th>Item do crystallize</th>
+            <th>Skąd</th>
+            <th class="num">Kryształy</th>
+            <th class="num" title="Najtańszy koszt zdobycia 1 szt. itemu">Koszt itemu</th>
+            <th class="num" title="Koszt itemu ÷ liczba kryształów">Cena / cry</th>
+            <th class="num" title="Cena / cry − kryształ na rynku (MIN Sell). Ujemne = taniej niż rynek">vs rynek</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="muted small legend">
+        Każdy item liczony jest z najtańszego źródła: sklep NPC (najtańsze miasto, narzut miasta z lineage2wiki C1, podatek zamku 0%),
+        dual u Blacksmitha (2 miecze + adena), craft z matsów albo rynek. Kryształy z crystallize wg lineage2wiki C1 (grade kryształu = grade itemu).
+      </p>
     </section>
 
     <!-- Prices -->

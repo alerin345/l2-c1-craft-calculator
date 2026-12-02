@@ -316,3 +316,16 @@ details.section[open] > summary h2::before { transform: rotate(90deg); }
 .side-select { width: 100%; font: inherit; padding: 6px 8px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; }
 #strategy-block.warn .side-select { border-color: var(--gold); }
 .strategy-warn { margin: 6px 0 0; }
+
+/* crystallization view */
+.cry-best { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 12px 0 16px; }
+.cry-card { cursor: default; }
+.cry-card[data-cry-open] { cursor: pointer; }
+.cry-card h3 { justify-content: flex-start; align-items: center; gap: 8px; }
+.cry-card.good { border-color: rgba(123, 199, 122, .5); }
+.cry-card.bad { border-color: rgba(226, 114, 107, .35); }
+.cry-card .row { justify-content: flex-start; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cry-card .price-input { width: 110px; }
+.cry-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-bottom: 12px; }
+#cry-table tr[data-cry-open] { cursor: pointer; }
+#cry-table .grade { margin-left: 4px; }
