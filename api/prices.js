@@ -17,11 +17,26 @@ const STALE_WHILE_REVALIDATE = 86400;
 
 let cache = null; // { upstreamEtag, etag, body } — survives between calls on a warm instance
 
-/** Keeps only what the calculator needs (drops the per-item price history). */
-function slim(market) {
+/**
+ * Maps the upstream table to our own shape with readable keys and only what the calculator uses
+ * (no source/author info, icons, slugs, base price, ROI or price history):
+ *   { updated: "YYYY-MM-DD", items: [{ name, alias?, buy, sell, last, change }] }
+ * buy = MAX Buy, sell = MIN Sell, last = last deal, change = price change in %.
+ */
+function toApi(market) {
   return {
-    src: market.src,
-    items: market.items.map(({ h, ...item }) => item),
+    updated: market.src.updated,
+    items: market.items.map((i) => {
+      const item = {
+        name: i.n,
+        buy: i.b ?? null,
+        sell: i.x ?? null,
+        last: i.l ?? null,
+        change: i.c != null ? Math.round(i.c * 10000) / 100 : null, // fraction -> %
+      };
+      if (i.a) item.alias = i.a;
+      return item;
+    }),
   };
 }
 
@@ -32,7 +47,7 @@ async function refresh() {
   if (!r.ok) throw new Error(`upstream HTTP ${r.status}`);
   const market = await r.json();
   if (!market?.src || !Array.isArray(market.items)) throw new Error("unexpected upstream format");
-  const body = JSON.stringify(slim(market));
+  const body = JSON.stringify(toApi(market));
   // ETag from the content itself, so any price change (even without a new "posted" date) is seen
   const etag = `"${createHash("sha1").update(body).digest("hex").slice(0, 20)}"`;
   cache = { upstreamEtag: r.headers.get("etag"), etag, body };

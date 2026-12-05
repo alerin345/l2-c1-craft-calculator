@@ -1454,19 +1454,25 @@
   }
 
   // ---------- market prices ----------
-  /** l2legacy-tools market.json -> the prices.json shape the app uses. */
+  /**
+   * Market table -> the prices.json shape the app uses. Accepts our /api/prices output
+   * ({updated, items: [{name, alias, buy, sell, last, change}]}) or, without the API, the raw
+   * l2legacy-tools market.json (short keys, `src` header).
+   */
   function convertMarket(m) {
-    const d = m.src.updated.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    const raw = !!m.src;
+    const updated = raw ? m.src.updated : m.updated;
+    const d = String(updated || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
     return {
       server: "Legacy",
-      updated: d ? `${d[3]}.${d[2]}.${d[1]}` : m.src.updated,
-      posted: m.src.posted,
+      updated: d ? `${d[3]}.${d[2]}.${d[1]}` : updated,
       source: "l2legacy-tools",
-      prices: m.items.map((i) => ({
-        name: i.n, alias: i.a, slug: i.s, buy: i.b, sell: i.x, last: i.l,
-        change: i.c != null ? Math.round(i.c * 10000) / 100 : null, // fraction -> %
-        base: i.p,
-      })),
+      prices: raw
+        ? m.items.map((i) => ({
+          name: i.n, alias: i.a, buy: i.b, sell: i.x, last: i.l,
+          change: i.c != null ? Math.round(i.c * 10000) / 100 : null, // fraction -> %
+        }))
+        : m.items,
     };
   }
 
@@ -1501,7 +1507,6 @@
    */
   function crystalMarketId(p) {
     const m = [p.alias, p.name].map((s) => /^\s*([dcbas])\s*x\s*$/i.exec(s || "")).find(Boolean)
-      || /^crystal_([dcbas])$/i.exec(p.slug || "")
       || /^\s*crystal\W*([dcbas])\W*grade\s*$/i.exec(p.name || "");
     return m ? CRYSTAL_ID[m[1].toLowerCase()] : null;
   }
@@ -1548,7 +1553,7 @@
         id = "m:" + norm(p.name).replace(/ /g, "-");
         state.items[id] = { id, name: p.name };
       }
-      state.market[id] = { buy: p.buy, sell: p.sell, last: p.last, change: p.change, base: p.base, alias: p.alias };
+      state.market[id] = { buy: p.buy, sell: p.sell, last: p.last, change: p.change, alias: p.alias };
     }
     const live = prices.source === "l2legacy-tools";
     $("#meta").textContent = `Server ${prices.server} · ceny z ${prices.updated}${live ? "" : " (offline)"}`;

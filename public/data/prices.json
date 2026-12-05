@@ -1,45 +1,269 @@
 {
-  "server": "Legacy",
-  "updated": "04.12.2026",
-  "author": "AYNIX",
-  "note": "Fallback copy of https://l2legacy-tools.pages.dev/market.json (the app fetches it live). buy = MAX Buy ('skup'), sell = MIN Sell ('kupno'), last = Last Price, change = % change, base = Base Value.",
-  "prices": [
-    {"name": "Adamantite Nugget", "buy": 3000, "sell": 3000, "change": 9.09, "last": 2750, "base": 5000},
-    {"name": "Animal Bone", "buy": 200, "sell": 210, "change": -4.55, "last": 220, "base": 150},
-    {"name": "Animal Skin", "buy": 290, "sell": 300, "change": 0.0, "last": 300, "base": 150},
-    {"name": "Asofe", "buy": 3000, "sell": 3300, "change": 0.0, "last": 3300, "base": 6000},
-    {"name": "Braided Hemp", "buy": 560, "sell": 820, "change": 9.33, "last": 750, "base": 500},
-    {"name": "Charcoal", "buy": 340, "sell": 370, "change": -2.63, "last": 380, "base": 200},
-    {"name": "Coal", "buy": 250, "sell": 260, "change": 0.0, "last": 260, "base": 200},
-    {"name": "Coarse Bone Powder", "buy": 2000, "sell": 2200, "change": -4.35, "last": 2300, "base": 1500},
-    {"name": "Cokes", "buy": 2000, "sell": 2200, "change": -8.33, "last": 2400, "base": 1200},
-    {"name": "Compound Braid", "buy": 1500, "sell": 3000, "change": 20.0, "last": 2500, "base": 3000},
-    {"name": "Cord", "buy": 400, "sell": 420, "change": 5.0, "last": 400, "base": 325},
-    {"name": "Crafted Leather", "buy": 6200, "sell": 11400, "change": 96.55, "last": 5800, "base": 5700},
-    {"name": "Scroll: Enchant Armor (Grade D)", "alias": "EAD", "buy": 13000, "sell": 14000, "change": 7.69, "last": 13000, "base": 6000},
-    {"name": "Enria", "buy": 6000, "sell": 6600, "change": 0.0, "last": 6600, "base": 12000},
-    {"name": "Scroll: Enchant Weapon (Grade D)", "alias": "EWD", "buy": 160000, "sell": 180000, "change": -5.26, "last": 190000, "base": 50000},
-    {"name": "High Grade Suede", "buy": 2200, "sell": 3000, "change": 30.43, "last": 2300, "base": 2400},
-    {"name": "Iron Ore", "buy": 210, "sell": 220, "change": -4.35, "last": 230, "base": 200},
-    {"name": "Leather", "buy": 1750, "sell": 1900, "change": 5.56, "last": 1800, "base": 900},
-    {"name": "Metallic Fiber", "buy": 350, "sell": 730, "change": 1.39, "last": 720, "base": 700},
-    {"name": "Mithril Alloy", "buy": 6600, "sell": 24200, "change": 30.11, "last": 18600, "base": 13100},
-    {"name": "Mithril Ore", "buy": 1000, "sell": 1000, "change": 0.0, "last": 1000, "base": 1000},
-    {"name": "Mold Glue", "buy": 3000, "sell": 3300, "change": 0.0, "last": 3300, "base": 6000},
-    {"name": "Mold Hardener", "buy": 11500, "sell": 12600, "change": 0.0, "last": 12600, "base": 23000},
-    {"name": "Mold Lubricant", "buy": 5000, "sell": 5500, "change": 0.0, "last": 5500, "base": 10000},
-    {"name": "Oriharukon", "buy": 12300, "sell": 50900, "change": 195.93, "last": 17200, "base": 24600},
-    {"name": "Oriharukon Ore", "buy": 3500, "sell": 6900, "change": 200.0, "last": 2300, "base": 3000},
-    {"name": "Silver Nugget", "buy": 300, "sell": 320, "change": -17.95, "last": 390, "base": 500},
-    {"name": "Steel", "buy": 2900, "sell": 3000, "change": 15.38, "last": 2600, "base": 2000},
-    {"name": "Stem", "buy": 140, "sell": 150, "change": 7.14, "last": 140, "base": 100},
-    {"name": "Stone of Purity", "buy": 5000, "sell": 6000, "change": 0.0, "last": 6000, "base": 3000},
-    {"name": "Suede", "buy": 170, "sell": 185, "change": -11.9, "last": 210, "base": 300},
-    {"name": "Synthetic Cokes", "buy": 3300, "sell": 14800, "change": 111.43, "last": 7000, "base": 6600},
-    {"name": "Thons", "buy": 3000, "sell": 3300, "change": 0.0, "last": 3300, "base": 6000},
-    {"name": "Thread", "buy": 55, "sell": 80, "change": -15.79, "last": 95, "base": 100},
-    {"name": "Varnish", "buy": 320, "sell": 340, "change": 3.03, "last": 330, "base": 200},
-    {"name": "Varnish of Purity", "buy": 4100, "sell": 15000, "change": 15.38, "last": 13000, "base": 8100},
-    {"name": "Crystal: D Grade", "alias": "Dx", "buy": null, "sell": 513, "change": -0.19, "last": 514, "base": 650}
-  ]
+ "server": "Legacy",
+ "updated": "04.12.2026",
+ "note": "Offline fallback copy of /api/prices (live data from https://l2legacy-tools.pages.dev/market.json). buy = MAX Buy ('skup'), sell = MIN Sell ('kupno'), last = last deal, change = % change.",
+ "prices": [
+  {
+   "name": "Adamantite Nugget",
+   "buy": 3000,
+   "sell": 3000,
+   "last": 2750,
+   "change": 9.09
+  },
+  {
+   "name": "Animal Bone",
+   "buy": 200,
+   "sell": 210,
+   "last": 220,
+   "change": -4.55
+  },
+  {
+   "name": "Animal Skin",
+   "buy": 290,
+   "sell": 300,
+   "last": 300,
+   "change": 0.0
+  },
+  {
+   "name": "Asofe",
+   "buy": 3000,
+   "sell": 3300,
+   "last": 3300,
+   "change": 0.0
+  },
+  {
+   "name": "Braided Hemp",
+   "buy": 560,
+   "sell": 820,
+   "last": 750,
+   "change": 9.33
+  },
+  {
+   "name": "Charcoal",
+   "buy": 340,
+   "sell": 370,
+   "last": 380,
+   "change": -2.63
+  },
+  {
+   "name": "Coal",
+   "buy": 250,
+   "sell": 260,
+   "last": 260,
+   "change": 0.0
+  },
+  {
+   "name": "Coarse Bone Powder",
+   "buy": 2000,
+   "sell": 2200,
+   "last": 2300,
+   "change": -4.35
+  },
+  {
+   "name": "Cokes",
+   "buy": 2000,
+   "sell": 2200,
+   "last": 2400,
+   "change": -8.33
+  },
+  {
+   "name": "Compound Braid",
+   "buy": 1500,
+   "sell": 3000,
+   "last": 2500,
+   "change": 20.0
+  },
+  {
+   "name": "Cord",
+   "buy": 400,
+   "sell": 420,
+   "last": 400,
+   "change": 5.0
+  },
+  {
+   "name": "Crafted Leather",
+   "buy": 6200,
+   "sell": 11400,
+   "last": 5800,
+   "change": 96.55
+  },
+  {
+   "name": "Scroll: Enchant Armor (Grade D)",
+   "alias": "EAD",
+   "buy": 13000,
+   "sell": 14000,
+   "last": 13000,
+   "change": 7.69
+  },
+  {
+   "name": "Enria",
+   "buy": 6000,
+   "sell": 6600,
+   "last": 6600,
+   "change": 0.0
+  },
+  {
+   "name": "Scroll: Enchant Weapon (Grade D)",
+   "alias": "EWD",
+   "buy": 160000,
+   "sell": 180000,
+   "last": 190000,
+   "change": -5.26
+  },
+  {
+   "name": "High Grade Suede",
+   "buy": 2200,
+   "sell": 3000,
+   "last": 2300,
+   "change": 30.43
+  },
+  {
+   "name": "Iron Ore",
+   "buy": 210,
+   "sell": 220,
+   "last": 230,
+   "change": -4.35
+  },
+  {
+   "name": "Leather",
+   "buy": 1750,
+   "sell": 1900,
+   "last": 1800,
+   "change": 5.56
+  },
+  {
+   "name": "Metallic Fiber",
+   "buy": 350,
+   "sell": 730,
+   "last": 720,
+   "change": 1.39
+  },
+  {
+   "name": "Mithril Alloy",
+   "buy": 6600,
+   "sell": 24200,
+   "last": 18600,
+   "change": 30.11
+  },
+  {
+   "name": "Mithril Ore",
+   "buy": 1000,
+   "sell": 1000,
+   "last": 1000,
+   "change": 0.0
+  },
+  {
+   "name": "Mold Glue",
+   "buy": 3000,
+   "sell": 3300,
+   "last": 3300,
+   "change": 0.0
+  },
+  {
+   "name": "Mold Hardener",
+   "buy": 11500,
+   "sell": 12600,
+   "last": 12600,
+   "change": 0.0
+  },
+  {
+   "name": "Mold Lubricant",
+   "buy": 5000,
+   "sell": 5500,
+   "last": 5500,
+   "change": 0.0
+  },
+  {
+   "name": "Oriharukon",
+   "buy": 12300,
+   "sell": 50900,
+   "last": 17200,
+   "change": 195.93
+  },
+  {
+   "name": "Oriharukon Ore",
+   "buy": 3500,
+   "sell": 6900,
+   "last": 2300,
+   "change": 200.0
+  },
+  {
+   "name": "Silver Nugget",
+   "buy": 300,
+   "sell": 320,
+   "last": 390,
+   "change": -17.95
+  },
+  {
+   "name": "Steel",
+   "buy": 2900,
+   "sell": 3000,
+   "last": 2600,
+   "change": 15.38
+  },
+  {
+   "name": "Stem",
+   "buy": 140,
+   "sell": 150,
+   "last": 140,
+   "change": 7.14
+  },
+  {
+   "name": "Stone of Purity",
+   "buy": 5000,
+   "sell": 6000,
+   "last": 6000,
+   "change": 0.0
+  },
+  {
+   "name": "Suede",
+   "buy": 170,
+   "sell": 185,
+   "last": 210,
+   "change": -11.9
+  },
+  {
+   "name": "Synthetic Cokes",
+   "buy": 3300,
+   "sell": 14800,
+   "last": 7000,
+   "change": 111.43
+  },
+  {
+   "name": "Thons",
+   "buy": 3000,
+   "sell": 3300,
+   "last": 3300,
+   "change": 0.0
+  },
+  {
+   "name": "Thread",
+   "buy": 55,
+   "sell": 80,
+   "last": 95,
+   "change": -15.79
+  },
+  {
+   "name": "Varnish",
+   "buy": 320,
+   "sell": 340,
+   "last": 330,
+   "change": 3.03
+  },
+  {
+   "name": "Varnish of Purity",
+   "buy": 4100,
+   "sell": 15000,
+   "last": 13000,
+   "change": 15.38
+  },
+  {
+   "name": "Crystal: D Grade",
+   "alias": "Dx",
+   "buy": null,
+   "sell": 513,
+   "last": 514,
+   "change": -0.19
+  }
+ ]
 }
