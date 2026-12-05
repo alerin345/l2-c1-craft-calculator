@@ -9,9 +9,9 @@
   const LS_OPTS = "l2c1craft.opts.v1";
   const LS_CATALOG = "l2c1craft.catalog.v2";
   const LS_CRY = "l2c1craft.crystals.v1";
-  const LS_MARKET = "l2c1craft.market.v1"; // last downloaded market table: {posted, checkedAt, prices}
-  const MARKET_URL = "https://l2legacy-tools.pages.dev/market.json";
-  const MARKET_CHECK_MS = 10 * 60 * 1000; // don't even ask the server more often than this
+  const LS_MARKET = "l2c1craft.market.v1"; // last market table, offline fallback: {posted, prices}
+  const MARKET_API = "/api/prices"; // caching proxy (api/prices.js on Vercel)
+  const MARKET_URL = "https://l2legacy-tools.pages.dev/market.json"; // direct, when the API is missing
 
   const state = {
     items: {},            // id -> {id,name,icon,price,grade,kind,cat,sub,stats}
@@ -1153,29 +1153,28 @@
   }
 
   /**
-   * Market prices from l2legacy-tools. The last table is kept in localStorage; the server is asked
-   * at most every MARKET_CHECK_MS, with a conditional request (ETag -> 304 Not Modified, no body)
-   * so the table is only downloaded again when it was updated. Falls back to data/prices.json.
+   * Market prices from l2legacy-tools, through our own /api/prices (Vercel function that caches the
+   * table and only downloads it again when upstream changed). The browser revalidates with ETag, so
+   * an unchanged table comes back as 304 without a body. Without the API (local static server) the
+   * upstream file is read directly. Last resort: the copy in localStorage, then data/prices.json.
    */
   async function loadMarket() {
     const cached = load(LS_MARKET, null);
-    if (cached?.prices && Date.now() - cached.checkedAt < MARKET_CHECK_MS) return cached.prices;
-    try {
-      const ctl = new AbortController();
-      const timer = setTimeout(() => ctl.abort(), 8000);
-      // cache: "no-cache" = always revalidate the browser's copy with If-None-Match
-      const r = await fetch(MARKET_URL, { cache: "no-cache", signal: ctl.signal });
-      clearTimeout(timer);
-      if (!r.ok) throw new Error("market.json HTTP " + r.status);
-      const m = await r.json();
-      const prices = cached?.prices && cached.posted === m.src.posted ? cached.prices : convertMarket(m);
-      save(LS_MARKET, { posted: m.src.posted, checkedAt: Date.now(), prices });
-      return prices;
-    } catch (e) {
-      console.warn("l2legacy-tools market unavailable, using fallback prices", e);
-      if (cached?.prices) return cached.prices;
-      return fetch("data/prices.json").then((r) => r.json());
+    for (const url of [MARKET_API, MARKET_URL]) {
+      try {
+        // cache: "no-cache" = always revalidate the browser's copy with If-None-Match
+        const r = await fetch(url, { cache: "no-cache", signal: AbortSignal.timeout(8000) });
+        if (!r.ok) throw new Error(`${url} HTTP ${r.status}`);
+        const m = await r.json();
+        const prices = cached?.prices && cached.posted === m.src.posted ? cached.prices : convertMarket(m);
+        if (cached?.posted !== m.src.posted) save(LS_MARKET, { posted: m.src.posted, prices });
+        return prices;
+      } catch (e) {
+        console.warn("market prices unavailable from " + url, e);
+      }
     }
+    if (cached?.prices) return cached.prices;
+    return fetch("data/prices.json").then((r) => r.json());
   }
 
   // ---------- init ----------
@@ -1223,7 +1222,7 @@
     const live = prices.source === "l2legacy-tools";
     $("#meta").textContent = `Server ${prices.server} · ceny z ${prices.updated}${live ? "" : " (offline)"}`;
     $("#prices-meta").innerHTML = (live
-      ? `Ceny z <a href="https://l2legacy-tools.pages.dev/#market" target="_blank" rel="noopener">l2legacy-tools.pages.dev</a>, aktualizacja ${esc(prices.updated)} (sprawdzane co 10 min, pobierane tylko po zmianie).`
+      ? `Ceny z <a href="https://l2legacy-tools.pages.dev/#market" target="_blank" rel="noopener">l2legacy-tools.pages.dev</a>, aktualizacja ${esc(prices.updated)} (serwer sprawdza co 10 min, pobiera tylko po zmianie).`
       : `Tabela „Server: ${esc(prices.server)}”, aktualizacja ${esc(prices.updated)} (kopia lokalna — l2legacy-tools niedostępne).`)
       + ` Sklep NPC = standardowa cena itemu z lineage2wiki.org.`;
 
