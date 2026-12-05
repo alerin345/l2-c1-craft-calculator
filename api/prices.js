@@ -9,7 +9,9 @@
 //   3. Browsers revalidate with our own ETag and get a 304 when their copy is still current.
 // If upstream is down, the last good copy is served (stale) instead of an error.
 
-const UPSTREAM = "https://l2legacy-tools.pages.dev/market.json";
+const { createHash } = require("crypto");
+
+const UPSTREAM ="https://l2legacy-tools.pages.dev/market.json";
 const CDN_MAX_AGE = 600; // seconds the CDN serves the table without asking this function
 const STALE_WHILE_REVALIDATE = 86400;
 
@@ -30,10 +32,10 @@ async function refresh() {
   if (!r.ok) throw new Error(`upstream HTTP ${r.status}`);
   const market = await r.json();
   if (!market?.src || !Array.isArray(market.items)) throw new Error("unexpected upstream format");
-  const etag = `"${market.src.posted || market.src.updated}-${market.items.length}"`;
-  // same table under a new upstream ETag: keep the old body, only remember the new ETag
-  if (cache?.etag === etag) return (cache = { ...cache, upstreamEtag: r.headers.get("etag") });
-  cache = { upstreamEtag: r.headers.get("etag"), etag, body: JSON.stringify(slim(market)) };
+  const body = JSON.stringify(slim(market));
+  // ETag from the content itself, so any price change (even without a new "posted" date) is seen
+  const etag = `"${createHash("sha1").update(body).digest("hex").slice(0, 20)}"`;
+  cache = { upstreamEtag: r.headers.get("etag"), etag, body };
   return cache;
 }
 

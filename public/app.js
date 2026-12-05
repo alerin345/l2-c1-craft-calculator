@@ -9,7 +9,7 @@
   const LS_OPTS = "l2c1craft.opts.v1";
   const LS_CATALOG = "l2c1craft.catalog.v2";
   const LS_CRY = "l2c1craft.crystals.v1";
-  const LS_MARKET = "l2c1craft.market.v1"; // last market table, offline fallback: {posted, prices}
+  const LS_MARKET = "l2c1craft.market.v1"; // last market table, offline fallback: {prices}
   const MARKET_API = "/api/prices"; // caching proxy (api/prices.js on Vercel)
   const MARKET_URL = "https://l2legacy-tools.pages.dev/market.json"; // direct, when the API is missing
 
@@ -1166,8 +1166,8 @@
         const r = await fetch(url, { cache: "no-cache", signal: AbortSignal.timeout(8000) });
         if (!r.ok) throw new Error(`${url} HTTP ${r.status}`);
         const m = await r.json();
-        const prices = cached?.prices && cached.posted === m.src.posted ? cached.prices : convertMarket(m);
-        if (cached?.posted !== m.src.posted) save(LS_MARKET, { posted: m.src.posted, prices });
+        const prices = convertMarket(m);
+        save(LS_MARKET, { prices });
         return prices;
       } catch (e) {
         console.warn("market prices unavailable from " + url, e);
