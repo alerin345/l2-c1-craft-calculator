@@ -10,6 +10,7 @@ Static craft calculator for Lineage 2 Chronicle 1 (Harbingers of War).
 - Three price sources, each with its own colour and icon everywhere (legend under the header): **NPC** shop (blue), **Skup** (buy orders at *MAX Buy*, green) and **Kupno** (buying right away at *MIN Sell*, orange). The cheapest way to get an item is highlighted in the catalog and on the item page; in the material tree the price actually used is highlighted.
 - NPC shop column: the item's price in a town shop, plus a per-item "available in shop" toggle so the calculator can buy it from the NPC when cheaper. Town tax is 0% on the server, so a shop sells at the item's base price in every town (`TOWN_TAX` in `app.js`).
 - Intermediate materials are crafted or bought automatically (whichever is cheaper) or forced per item.
+- Quest items that can be neither crafted nor bought in a town NPC shop (e.g. Stakato Shell for the Titan Key) are left out of the craft cost; the item page lists them under the material tree.
 - Shopping list, editable prices (saved in the browser), "used in" links.
 
 ## Data

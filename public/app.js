@@ -208,7 +208,9 @@
     if (!list || !list.length) return null;
     return list.reduce((a, b) => (b.rate > a.rate ? b : a));
   }
-  const includeIngredient = (id) => state.opts.recipeCost || !isRecipeItem(id);
+  /** Quest item that can be neither crafted nor bought in a town NPC shop: it only comes from a quest. */
+  const isQuestOnly = (id) => state.items[id]?.kind === "questitem" && !bestRecipe(id) && !shopTowns(id);
+  const includeIngredient = (id) => !isQuestOnly(id) && (state.opts.recipeCost || !isRecipeItem(id));
 
   /** Unit cost of obtaining one `id` in column `col`; memoised per render. */
   function evalItem(id, col, memo, stack = new Set()) {
@@ -747,6 +749,7 @@
           </tr></tfoot>
         </table>
       </div>
+      ${questNote(recipe)}
 
       <details class="section" open>
         <summary><h2>Lista zakupów</h2><span class="muted small">co faktycznie kupujesz w każdym wariancie</span></summary>
@@ -761,6 +764,14 @@
       ${usedIn.length ? `<div class="section-title"><h2>Używany do craftu</h2></div>
         <div class="used-in">${usedIn.map((it) => `<button data-product="${it.id}">${iconHtml(it)}${esc(it.name)} ${gradeHtml(it.grade)}</button>`).join("")}</div>` : ""}
     `;
+  }
+
+  /** Note listing the recipe's quest-only ingredients, which are left out of the cost. */
+  function questNote(recipe) {
+    const q = recipe.ingredients.filter((ing) => isQuestOnly(ing.id));
+    if (!q.length) return "";
+    return `<p class="muted small">Pominięte w koszcie (item z questa — nie da się go zcraftować ani kupić u NPC):
+      ${q.map((ing) => `${iconHtml(state.items[ing.id])}${esc(itemName(ing.id))} ×${ing.qty}`).join(", ")}</p>`;
   }
 
   /** Card: what crystallizing the product gives and the resulting price per crystal. */
