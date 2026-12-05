@@ -1261,7 +1261,7 @@
       posted: m.src.posted,
       source: "l2legacy-tools",
       prices: m.items.map((i) => ({
-        name: i.n, alias: i.a, buy: i.b, sell: i.x, last: i.l,
+        name: i.n, alias: i.a, slug: i.s, buy: i.b, sell: i.x, last: i.l,
         change: i.c != null ? Math.round(i.c * 10000) / 100 : null, // fraction -> %
         base: i.p,
       })),
@@ -1293,14 +1293,27 @@
     return fetch("data/prices.json").then((r) => r.json());
   }
 
+  /**
+   * Crystals on the market go by short names: "Dx", "Cx", "Bx", "Ax", "Sx" (alias or name), slug
+   * "crystal_d", or "Crystal: D Grade" — all mean the item "Crystal: D-Grade" etc.
+   */
+  function crystalMarketId(p) {
+    const m = [p.alias, p.name].map((s) => /^\s*([dcbas])\s*x\s*$/i.exec(s || "")).find(Boolean)
+      || /^crystal_([dcbas])$/i.exec(p.slug || "")
+      || /^\s*crystal\W*([dcbas])\W*grade\s*$/i.exec(p.name || "");
+    return m ? CRYSTAL_ID[m[1].toLowerCase()] : null;
+  }
+
   // ---------- init ----------
   async function init() {
-    const [data, prices, duals, crystals] = await Promise.all([
+    const [data, prices, duals, crystals, shops] = await Promise.all([
       fetch("data/recipes.json").then((r) => r.json()),
       loadMarket(),
       fetch("data/duals.json").then((r) => r.json()).catch(() => null),
       fetch("data/crystals.json").then((r) => r.json()).catch(() => null),
+      fetch("data/shops.json").then((r) => r.json()).catch(() => null), // materials sold by NPCs (gemstones…)
     ]);
+    if (shops) Object.assign(state.shopTowns, shops.shops);
     state.items = data.items;
     state.recipes = data.recipes;
     // extra sources only fill in fields the item does not have yet (e.g. crystals, group)
@@ -1327,7 +1340,7 @@
     }
     const byName = new Map(Object.values(state.items).map((it) => [norm(it.name), it.id]));
     for (const p of prices.prices) {
-      let id = byName.get(norm(p.name));
+      let id = crystalMarketId(p) || byName.get(norm(p.name));
       if (!id) {
         // market item not used in any recipe (e.g. enchant scrolls) — keep it for the prices view
         id = "m:" + norm(p.name).replace(/ /g, "-");

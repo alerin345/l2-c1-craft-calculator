@@ -1,0 +1,152 @@
+{
+ "source": "https://lineage2wiki.org/c1/item/shop/ (crafting materials used in recipes)",
+ "note": "Town NPC shops selling each material; rate = lineage2wiki city_rate in %.",
+ "shops": {
+  "1785": [
+   {
+    "town": "Giran",
+    "rate": 10
+   },
+   {
+    "town": "Dark Elf Village",
+    "rate": 15
+   },
+   {
+    "town": "Dwarven Village",
+    "rate": 15
+   },
+   {
+    "town": "Elven Village",
+    "rate": 15
+   },
+   {
+    "town": "Orc Village",
+    "rate": 15
+   },
+   {
+    "town": "Oren",
+    "rate": 15
+   },
+   {
+    "town": "Talking Island Village",
+    "rate": 15
+   },
+   {
+    "town": "Aden",
+    "rate": 20
+   },
+   {
+    "town": "Dion",
+    "rate": 20
+   },
+   {
+    "town": "Gludin Village",
+    "rate": 20
+   },
+   {
+    "town": "Gludio",
+    "rate": 20
+   },
+   {
+    "town": "Hunters Village",
+    "rate": 30
+   }
+  ],
+  "2130": [
+   {
+    "town": "Giran",
+    "rate": 10
+   },
+   {
+    "town": "Dwarven Village",
+    "rate": 15
+   },
+   {
+    "town": "Oren",
+    "rate": 15
+   },
+   {
+    "town": "Aden",
+    "rate": 20
+   },
+   {
+    "town": "Dion",
+    "rate": 20
+   },
+   {
+    "town": "Gludin Village",
+    "rate": 20
+   },
+   {
+    "town": "Gludio",
+    "rate": 20
+   },
+   {
+    "town": "Hunters Village",
+    "rate": 30
+   }
+  ],
+  "2131": [
+   {
+    "town": "Giran",
+    "rate": 10
+   }
+  ],
+  "2132": [
+   {
+    "town": "Giran",
+    "rate": 10
+   }
+  ],
+  "3031": [
+   {
+    "town": "Giran",
+    "rate": 10
+   },
+   {
+    "town": "Dark Elf Village",
+    "rate": 15
+   },
+   {
+    "town": "Dwarven Village",
+    "rate": 15
+   },
+   {
+    "town": "Elven Village",
+    "rate": 15
+   },
+   {
+    "town": "Orc Village",
+    "rate": 15
+   },
+   {
+    "town": "Oren",
+    "rate": 15
+   },
+   {
+    "town": "Talking Island Village",
+    "rate": 15
+   },
+   {
+    "town": "Aden",
+    "rate": 20
+   },
+   {
+    "town": "Dion",
+    "rate": 20
+   },
+   {
+    "town": "Gludin Village",
+    "rate": 20
+   },
+   {
+    "town": "Gludio",
+    "rate": 20
+   },
+   {
+    "town": "Hunters Village",
+    "rate": 30
+   }
+  ]
+ }
+}
