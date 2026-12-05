@@ -415,3 +415,18 @@ svg.i {
   .tile .v { font-size: 22px; }
 }
 .cards-single { grid-template-columns: minmax(0, 420px); margin-top: 12px; }
+
+/* crystal page + purchase planner */
+.cry-top { margin: 16px 0 4px; }
+.cry-top .row.linkish { justify-content: flex-start; align-items: center; gap: 6px; color: var(--text); }
+.h2 { font-size: 17px; margin: 0; }
+.plan-form { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin-bottom: 12px; }
+.plan-target { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.plan-target input { width: 110px; font: inherit; padding: 6px 8px; background: var(--panel-2); color: var(--text); border: 1px solid var(--gold); border-radius: 8px; text-align: right; }
+.plan-form .check { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); cursor: pointer; }
+.plan-table .item-name.linkish:hover { color: var(--gold); }
+.plan-sum { display: flex; flex-wrap: wrap; gap: 6px 24px; margin-top: 12px; color: var(--muted); }
+.plan-sum b { color: var(--text); }
+.plan-ex { margin: 10px 0 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.pill-btn { font: inherit; font-size: 12px; padding: 1px 9px; border-radius: 99px; background: var(--panel-2); color: var(--muted); border: 1px solid var(--line); cursor: pointer; }
+.pill-btn:hover { border-color: var(--gold); color: var(--text); }

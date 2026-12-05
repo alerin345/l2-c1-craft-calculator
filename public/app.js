@@ -9,7 +9,8 @@
   const LS_OPTS = "l2c1craft.opts.v1";
   const LS_CATALOG = "l2c1craft.catalog.v2";
   const LS_CRY = "l2c1craft.crystals.v1";
-  const LS_MARKET = "l2c1craft.market.v1"; // last market table, offline fallback: {prices}
+  const LS_PLAN = "l2c1craft.cryplan.v1";
+  const LS_MARKET ="l2c1craft.market.v1"; // last market table, offline fallback: {prices}
   const MARKET_API = "/api/prices"; // caching proxy (api/prices.js on Vercel)
   const MARKET_URL = "https://l2legacy-tools.pages.dev/market.json"; // direct, when the API is missing
 
@@ -283,20 +284,23 @@
       show("item");
     } else if (h === "#ceny") show("prices");
     else if (h === "#krysztaly") show("crystals");
+    else if (/^#k=[dcbas]$/.test(h)) { crystalPage.grade = h.slice(3); show("crystal"); }
     else {
       if (h === "#duale") Object.assign(catalog, { cat: "dual", sub: "", armor: "" });
       show("catalog");
     }
   }
   function updateTabs() {
-    document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.nav === state.view));
+    const tab = state.view === "crystal" ? "crystals" : state.view;
+    document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.nav === tab));
   }
   function show(view) {
     state.view = view;
-    for (const v of ["catalog", "item", "crystals", "prices"]) $("#view-" + v).classList.toggle("hidden", v !== view);
+    for (const v of ["catalog", "item", "crystals", "crystal", "prices"]) $("#view-" + v).classList.toggle("hidden", v !== view);
     if (view === "catalog") renderCatalog();
     else if (view === "item") { renderDetail(); window.scrollTo({ top: 0 }); }
     else if (view === "crystals") renderCrystals();
+    else if (view === "crystal") { renderCrystalPage(); window.scrollTo({ top: 0 }); }
     else renderPrices();
     updateTabs();
   }
@@ -315,6 +319,7 @@
     if (state.view === "catalog") renderCatalog();
     else if (state.view === "item") renderDetail();
     else if (state.view === "crystals") renderCrystals();
+    else if (state.view === "crystal") renderCrystalPage();
     else renderPrices();
   }
 
@@ -323,6 +328,14 @@
     const words = norm(q).split(" ").filter(Boolean);
     if (!words.length) return [];
     const out = [];
+    // crystals (no recipe) open their own page with the cheapest crystallize sources and the planner
+    for (const [g, cid] of Object.entries(CRYSTAL_ID)) {
+      const it = state.items[cid];
+      if (!it) continue;
+      const hay = norm(`${it.name} ${state.market[cid]?.alias || ""} ${g}x krysztal krysztaly crystal crystals crystallize krystalizacja`);
+      if (!words.every((w) => hay.includes(w))) continue;
+      out.push({ pid: cid, it, crystal: g, score: -1, name: it.name });
+    }
     for (const [pid, list] of state.byProduct) {
       const it = state.items[pid];
       const name = it?.name || list[0].name;
@@ -342,6 +355,14 @@
     const res = searchRecipes(q);
     activeIdx = res.length ? 0 : -1;
     ul.innerHTML = res.map((x, i) => {
+      if (x.crystal) {
+        const best = bestCrystalRow(x.crystal);
+        return `<li role="option" data-go="#k=${x.crystal}" class="${i === 0 ? "active" : ""}">
+          ${iconHtml(x.it)}
+          <span class="name">${esc(x.name)} ${gradeHtml(x.crystal)}<span class="type-label">kryształ · planer zakupów</span></span>
+          <span class="meta">${best ? `od <b>${fmt(best.perCry, 1)}</b> / cry` : ""}</span>
+        </li>`;
+      }
       const m = marketPrice(x.pid, "sell");
       const best = x.list.reduce((a, b) => (b.rate > a.rate ? b : a));
       return `<li role="option" data-id="${best.id}" class="${i === 0 ? "active" : ""}">
@@ -1029,6 +1050,7 @@
         <div class="row">${iconHtml(best.it)} <span>${esc(best.it.name)} → ${fmt(best.cry.qty)} cry</span></div>
         <div class="row muted small">${srcHtml(best)} · koszt ${fmt(best.unit)}</div>
         <div class="row">${marketHtml}${diff != null ? ` · <b class="${diff <= 0 ? "pos" : "neg"}">${diff <= 0 ? "taniej" : "drożej"} o ${fmt(Math.abs(diff), 1)}</b>` : ""}</div>
+        <div class="row"><button class="link-btn" data-go="#k=${g}">Planer zakupów →</button></div>
       </div>`;
     }).join("");
 
@@ -1072,14 +1094,168 @@
     return `<span class="tag">rynek</span>`;
   }
 
+  // ---------- crystal page + purchase planner ----------
+  const crystalPage = Object.assign({ grade: "d", target: 1000, off: {}, excluded: [] }, load(LS_PLAN, {}));
+  const PLAN_SRC = { shop: "Sklep NPC", dual: "Dual", craft: "Craft", market: "Item z rynku", crystal: "Kryształ z rynku" };
+  const PLAN_MAX = 200000;
+
+  /** Cheapest complete way to one crystal of grade `g` after crystallizing. */
+  const bestCrystalRow = (g) => crystalRows().find((r) => !r.missing && r.it.grade === g) || null;
+
+  /** Everything that can be bought to get crystals of grade `g`: {key, row?, qty (crystals per unit), cost}. */
+  function planOptions(g) {
+    const cid = CRYSTAL_ID[g];
+    const ex = new Set(crystalPage.excluded);
+    const opts = crystalRows()
+      .filter((r) => !r.missing && r.it.grade === g && !crystalPage.off[r.src] && !ex.has(r.it.id))
+      .map((r) => ({ key: r.it.id, row: r, qty: r.cry.qty, cost: r.unit }));
+    const m = priceFor(cid, "sell").value;
+    if (m != null && !crystalPage.off.crystal && !ex.has(cid)) opts.push({ key: cid, crystal: true, qty: 1, cost: m });
+    // drop dominated options: another one gives at least as many crystals for no more adena
+    opts.sort((a, b) => b.qty - a.qty || a.cost - b.cost);
+    let min = Infinity;
+    return opts.filter((o) => (o.cost < min - 1e-9 ? ((min = o.cost), true) : false));
+  }
+
+  /**
+   * Cheapest set of purchases giving at least `n` crystals (unbounded covering knapsack, exact DP).
+   * Paying for crystals beyond `n` counts as cost, so overshoot is only accepted when it is cheaper;
+   * between plans of equal cost the one with fewer surplus crystals wins.
+   */
+  function solvePlan(opts, n) {
+    const f = new Float64Array(n + 1), got = new Float64Array(n + 1), pick = new Int32Array(n + 1);
+    for (let c = 1; c <= n; c++) {
+      let best = Infinity, bestGot = Infinity, bi = -1;
+      for (let i = 0; i < opts.length; i++) {
+        const o = opts[i], prev = c > o.qty ? c - o.qty : 0;
+        const cost = o.cost + f[prev], g = o.qty + got[prev];
+        if (cost < best - 1e-6 || (cost <= best + 1e-6 && g < bestGot)) { best = cost; bestGot = g; bi = i; }
+      }
+      f[c] = best; got[c] = bestGot; pick[c] = bi;
+    }
+    const counts = new Map();
+    for (let c = n; c > 0; c = Math.max(0, c - opts[pick[c]].qty)) counts.set(pick[c], (counts.get(pick[c]) || 0) + 1);
+    const lines = [...counts].map(([i, k]) => ({ o: opts[i], k })).sort((a, b) => a.o.cost / a.o.qty - b.o.cost / b.o.qty);
+    return { cost: f[n], got: got[n], lines };
+  }
+
+  function renderCrystalPage() {
+    const g = crystalPage.grade, cid = CRYSTAL_ID[g], it = state.items[cid];
+    const rows = crystalRows().filter((r) => r.it.grade === g && !r.missing);
+    const best = rows[0];
+    const sell = priceFor(cid, "sell").value, buy = marketPrice(cid, "buy");
+    const marketHtml = sell != null ? `<b>${fmt(sell)}</b>`
+      : `<input class="price-input" type="number" min="0" inputmode="numeric" placeholder="cena" data-both="${cid}" aria-label="Cena ${esc(it.name)}">`;
+    const diff = best && sell != null ? best.perCry - sell : null;
+    $("#crystal-detail").innerHTML = `
+      <div class="detail-head">
+        ${iconHtml(it, "lg")}
+        <div class="dh-main">
+          <h1 class="h1">${esc(it.name)} ${gradeHtml(g)}</h1>
+          <div class="info muted">Kryształ z crystallize itemów grade ${GRADE_LABEL[g]}${state.market[cid]?.alias ? ` · na rynku „${esc(state.market[cid].alias)}”` : ""}</div>
+        </div>
+      </div>
+      <div class="cards cry-top">
+        <div class="card prod">
+          <h3>Najtaniej po krystalizacji</h3>
+          ${best ? `<div class="big">${fmt(best.perCry, 1)} <span class="unit">/ cry</span></div>
+            <div class="row linkish" data-cry-open="${best.it.id}">${iconHtml(best.it)} <span>${esc(best.it.name)} → ${fmt(best.cry.qty)} cry</span></div>
+            <div class="row muted small">${srcHtml(best)} · koszt ${fmt(best.unit)}</div>`
+            : `<div class="muted">Brak itemów z pełnym kosztem.</div>`}
+        </div>
+        <div class="card sell">
+          <h3>Kryształ na rynku</h3>
+          <div class="row">kupno (MIN Sell) ${marketHtml}</div>
+          <div class="row">skup (MAX Buy) <b>${fmt(buy)}</b></div>
+          ${diff != null ? `<div class="row">crystallize jest <b class="${diff <= 0 ? "pos" : "neg"}">${diff <= 0 ? "taniej" : "drożej"} o ${fmt(Math.abs(diff), 1)}</b> / cry</div>` : ""}
+        </div>
+      </div>
+
+      <div class="section-title"><h2 class="h2">Planer zakupów</h2>
+        <span class="muted small">najmniejszy łączny koszt, nadmiar kryształów tylko gdy wychodzi taniej</span></div>
+      <div class="card plan">
+        <div class="plan-form">
+          <label class="plan-target">Potrzebuję <input id="plan-target" type="number" min="1" max="${PLAN_MAX}" step="1" inputmode="numeric" value="${crystalPage.target}"> kryształów</label>
+          <div class="chips">${Object.entries(PLAN_SRC).map(([s, label]) =>
+            `<label class="check"><input type="checkbox" data-plan-src="${s}" ${crystalPage.off[s] ? "" : "checked"}> ${label}</label>`).join("")}</div>
+        </div>
+        <div id="plan-out"></div>
+      </div>
+
+      <div class="section-title"><h2 class="h2">Najtańsze po krystalizacji</h2>
+        <button class="btn ghost" data-cry-all="${g}">Wszystkie w Krystalizacji →</button></div>
+      <div class="table-scroll">
+        <table class="grid">
+          <thead><tr><th>Item</th><th>Skąd</th><th class="num">Kryształy</th><th class="num">Koszt itemu</th><th class="num">Cena / cry</th></tr></thead>
+          <tbody>${rows.slice(0, 25).map((r) => `<tr ${state.byProduct.has(r.it.id) ? `data-cry-open="${r.it.id}" class="linkish"` : ""}>
+            <td><div class="item-cell">${iconHtml(r.it)}<div><div class="item-name">${esc(r.it.name)}</div><div class="item-sub">${esc(typeLabel(r.it))}</div></div></div></td>
+            <td>${srcHtml(r)}</td><td class="num">${fmt(r.cry.qty)}</td><td class="num">${fmt(r.unit)}</td><td class="num"><b>${fmt(r.perCry, 1)}</b></td>
+          </tr>`).join("") || `<tr><td colspan="5" class="empty-row">Brak itemów z pełnym kosztem.</td></tr>`}</tbody>
+        </table>
+      </div>`;
+    renderPlan();
+  }
+
+  function renderPlan() {
+    const out = $("#plan-out");
+    if (!out) return;
+    const g = crystalPage.grade, cid = CRYSTAL_ID[g];
+    const n = crystalPage.target;
+    const opts = planOptions(g);
+    const excluded = crystalPage.excluded.filter((id) => state.items[id]);
+    const exHtml = excluded.length ? `<p class="muted small plan-ex">Wykluczone: ${excluded.map((id) =>
+      `<button class="pill-btn" data-plan-inc="${id}" title="Przywróć do planu">${esc(itemName(id))} ✕</button>`).join(" ")}</p>` : "";
+    if (!opts.length) { out.innerHTML = `<p class="muted">Brak źródeł kryształów dla wybranych filtrów.</p>${exHtml}`; return; }
+    const res = solvePlan(opts, n);
+    const surplus = res.got - n;
+    const sell = priceFor(cid, "sell").value;
+    const marketAll = sell != null ? sell * n : null;
+    out.innerHTML = `
+      <div class="table-scroll">
+        <table class="grid plan-table">
+          <thead><tr><th>Kup</th><th>Skąd</th><th class="num">Ile szt.</th><th class="num">Kryształy</th><th class="num">Koszt</th><th class="num">Cena / cry</th><th></th></tr></thead>
+          <tbody>${res.lines.map(({ o, k }) => {
+            const item = o.crystal ? state.items[cid] : o.row.it;
+            return `<tr>
+              <td><div class="item-cell">${iconHtml(item)}<div><div class="item-name ${!o.crystal && state.byProduct.has(item.id) ? "linkish" : ""}" ${!o.crystal ? `data-cry-open="${item.id}"` : ""}>${esc(item.name)}</div>
+                <div class="item-sub">${fmt(o.qty)} cry / szt. · ${fmt(o.cost)} / szt.</div></div></div></td>
+              <td>${o.crystal ? `<span class="tag">rynek</span> kryształ` : srcHtml(o.row)}</td>
+              <td class="num"><b>${fmt(k)}</b></td>
+              <td class="num">${fmt(k * o.qty)}</td>
+              <td class="num">${fmt(k * o.cost)}</td>
+              <td class="num">${fmt(o.cost / o.qty, 1)}</td>
+              <td><button class="link-btn small" data-plan-ex="${o.key}" title="Nie kupuj tego — policz plan bez niego">wyklucz</button></td>
+            </tr>`;
+          }).join("")}</tbody>
+          <tfoot><tr>
+            <td colspan="3">Razem</td>
+            <td class="num">${fmt(res.got)}${surplus > 0 ? ` <span class="muted small">(+${fmt(surplus)} nadmiaru)</span>` : ""}</td>
+            <td class="num">${fmt(res.cost)}</td>
+            <td class="num">${fmt(res.cost / res.got, 1)}</td><td></td>
+          </tr></tfoot>
+        </table>
+      </div>
+      <div class="plan-sum">
+        <span>Za ${fmt(n)} potrzebnych kryształów: <b>${fmt(res.cost)}</b> adeny (${fmt(res.cost / n, 1)} / cry)</span>
+        ${marketAll != null ? `<span>Kupno ${fmt(n)} kryształów na rynku: <b>${fmt(marketAll)}</b> ·
+          <b class="${marketAll >= res.cost ? "pos" : "neg"}">${marketAll >= res.cost ? "oszczędzasz" : "drożej o"} ${fmt(Math.abs(marketAll - res.cost))}</b></span>` : ""}
+      </div>
+      ${exHtml}`;
+  }
+
   // ---------- events ----------
   function bind() {
     const search = $("#search");
     search.addEventListener("input", renderResults);
     search.addEventListener("focus", () => { search.select(); renderResults(); });
     search.addEventListener("blur", () => setTimeout(closeResults, 150));
+    const openResult = (li) => {
+      if (li.dataset.go) location.hash = li.dataset.go; else openRecipe(li.dataset.id);
+      search.value = "";
+      search.blur();
+    };
     search.addEventListener("keydown", (e) => {
-      const lis = [...$("#results").querySelectorAll("li[data-id]")];
+      const lis = [...$("#results").querySelectorAll("li[data-id], li[data-go]")];
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
         if (!lis.length) return;
@@ -1087,16 +1263,14 @@
         lis.forEach((li, i) => li.classList.toggle("active", i === activeIdx));
         lis[activeIdx].scrollIntoView({ block: "nearest" });
       } else if (e.key === "Enter" && lis[activeIdx]) {
-        openRecipe(lis[activeIdx].dataset.id);
-        search.value = "";
-        search.blur();
+        openResult(lis[activeIdx]);
       } else if (e.key === "Escape") {
         search.blur();
       }
     });
     $("#results").addEventListener("mousedown", (e) => {
-      const li = e.target.closest("li[data-id]");
-      if (li) { e.preventDefault(); openRecipe(li.dataset.id); search.value = ""; search.blur(); }
+      const li = e.target.closest("li[data-id], li[data-go]");
+      if (li) { e.preventDefault(); openResult(li); }
     });
     document.addEventListener("keydown", (e) => {
       if (e.key === "/" && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); search.focus(); }
@@ -1140,6 +1314,20 @@
         renderDetail();
         return;
       }
+      const go = t.closest("[data-go]");
+      if (go) { location.hash = go.dataset.go; return; }
+      const pe = t.closest("[data-plan-ex]");
+      if (pe) {
+        if (!crystalPage.excluded.includes(pe.dataset.planEx)) crystalPage.excluded.push(pe.dataset.planEx);
+        save(LS_PLAN, crystalPage); renderPlan(); return;
+      }
+      const pi = t.closest("[data-plan-inc]");
+      if (pi) {
+        crystalPage.excluded = crystalPage.excluded.filter((id) => id !== pi.dataset.planInc);
+        save(LS_PLAN, crystalPage); renderPlan(); return;
+      }
+      const ca = t.closest("[data-cry-all]");
+      if (ca) { cryView.grade = ca.dataset.cryAll; cryView.src = ""; nav("crystals"); return; }
       if (t.closest("input, label, select")) return;
       const co = t.closest("[data-cry-open]");
       if (co && state.byProduct.has(co.dataset.cryOpen)) { openProduct(co.dataset.cryOpen); return; }
@@ -1226,6 +1414,9 @@
         state.opts.recipeCost = t.checked; save(LS_OPTS, state.opts); invalidate(); renderDetail();
       } else if (t.id === "opt-shop") {
         state.opts.useShop = t.checked; save(LS_OPTS, state.opts); invalidate(); renderDetail();
+      } else if (t.dataset.planSrc) {
+        crystalPage.off[t.dataset.planSrc] = !t.checked;
+        save(LS_PLAN, crystalPage); renderPlan();
       } else if (t.id === "cry-incomplete") {
         cryView.incomplete = t.checked; renderCrystals();
       } else if (t.id === "only-market") {
@@ -1247,6 +1438,17 @@
     $("#cry-search").addEventListener("input", (e) => {
       clearTimeout(cqTimer);
       cqTimer = setTimeout(() => { cryView.q = e.target.value; renderCrystals(); }, 120);
+    });
+    let pTimer;
+    document.addEventListener("input", (e) => {
+      if (e.target.id !== "plan-target") return;
+      clearTimeout(pTimer);
+      pTimer = setTimeout(() => {
+        const v = Math.floor(Number(e.target.value));
+        if (!(v >= 1)) return;
+        crystalPage.target = Math.min(v, PLAN_MAX);
+        save(LS_PLAN, crystalPage); renderPlan();
+      }, 200);
     });
     window.addEventListener("hashchange", route);
   }
