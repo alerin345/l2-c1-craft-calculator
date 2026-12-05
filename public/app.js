@@ -130,20 +130,70 @@
    * item's base price wherever it is; the per-town rate from lineage2wiki (`t.rate`) is not applied.
    */
   const TOWN_TAX = 0;
-  /** Price in a town shop: base price plus the town tax (0%). */
-  const townPrice = (id, _t) => Math.round(basePrice(id) * (1 + TOWN_TAX / 100));
+  /**
+   * Price in a town shop: base price plus the town tax (0%). A Luxury Shop entry (`t.lux`) is paid in
+   * crystals instead, valued at the cheapest crystal: on the market or from crystallizing.
+   */
+  const townPrice = (id, t) => (t?.lux ? luxuryPrice(t.lux) : Math.round(basePrice(id) * (1 + TOWN_TAX / 100)));
   /** Town used for the item's shop price: the user's pick, otherwise the cheapest one. */
   function chosenTown(id) {
-    const towns = shopTowns(id);
+    let towns = shopTowns(id);
     if (!towns) return null;
+    if (noLux) towns = towns.filter((t) => !t.lux); // valuing crystals: Luxury Shop left out (no cycle)
+    if (!towns.length) return null;
     const pick = state.overrides[id]?.town;
-    return towns.find((t) => t.town === pick) || towns.reduce((a, b) => (townPrice(id, b) < townPrice(id, a) ? b : a));
+    const p = (t) => townPrice(id, t) ?? Infinity;
+    return towns.find((t) => t.town === pick) || towns.reduce((a, b) => (p(b) < p(a) ? b : a));
   }
   function shopPrice(id) {
     const t = chosenTown(id);
-    return t ? townPrice(id, t) : basePrice(id);
+    if (t) return townPrice(id, t);
+    return shopTowns(id) ? null : basePrice(id); // only a Luxury Shop sells it and it is left out now
   }
-  const townsTitle = (id) => `${fmt(shopPrice(id))} (podatek ${TOWN_TAX}%) w: ${shopTowns(id).map((t) => t.town).join(", ")}`;
+  const townLabel = (t) => (t.lux ? `${t.town}: ${luxText(t.lux)}` : t.town);
+  const townsTitle = (id) => `${fmt(shopPrice(id))} (podatek ${TOWN_TAX}%) w: ${shopTowns(id).map(townLabel).join(", ")}`;
+
+  // ---------- Luxury Shop (items traded for crystals) ----------
+  let noLux = false; // true while valuing crystals, so Luxury Shop prices never depend on themselves
+  const cryUnitCache = new Map();
+  /** "95× C + 475× D" */
+  const luxText = (cost) => cost.map((c) => (c.id === ADENA_ID ? `${fmt(c.qty)} adena`
+    : `${fmt(c.qty)}× ${(Object.keys(CRYSTAL_ID).find((g) => CRYSTAL_ID[g] === c.id) || "?").toUpperCase()}`)).join(" + ");
+  /**
+   * Cheapest price of one crystal `cid`: buying it on the market (kupno) or crystallizing the cheapest
+   * item with a full cost (NPC shop, dual, craft, market). Items from the Luxury Shop are left out.
+   */
+  function crystalUnit(cid) {
+    if (cryUnitCache.has(cid)) return cryUnitCache.get(cid);
+    cryUnitCache.set(cid, null);
+    const prev = noLux;
+    noLux = true;
+    let best = priceFor(cid, "sell").value ?? Infinity;
+    try {
+      const memo = new Map();
+      for (const it of Object.values(state.items)) {
+        const cry = crystalsOf(it);
+        if (!cry || cry.id !== cid) continue;
+        const r = evalItem(it.id, "sell", memo);
+        if (r.decision !== "missing" && !r.missing) best = Math.min(best, r.unit / cry.qty);
+      }
+    } finally {
+      noLux = prev;
+    }
+    const v = isFinite(best) ? best : null;
+    cryUnitCache.set(cid, v);
+    return v;
+  }
+  /** Adena worth of a Luxury Shop price [{id, qty}], or null when a crystal has no price. */
+  function luxuryPrice(cost) {
+    let sum = 0;
+    for (const c of cost) {
+      const u = c.id === ADENA_ID ? 1 : crystalUnit(c.id);
+      if (u == null) return null;
+      sum += u * c.qty;
+    }
+    return Math.round(sum);
+  }
   const inShop = (id) => {
     const o = state.overrides[id];
     return o && "shop" in o ? !!o.shop : !!shopTowns(id);
@@ -376,7 +426,7 @@
 
   // ---------- catalog ----------
   let catalogCache = null; // rows are recomputed only when prices/options change
-  function invalidate() { catalogCache = null; cryCache = null; }
+  function invalidate() { catalogCache = null; cryCache = null; cryUnitCache.clear(); }
 
   function catalogRows() {
     if (catalogCache) return catalogCache;
@@ -634,7 +684,7 @@
     } else if (best === "shop") {
       verdict = `<div class="verdict shop-v">
         <div class="v-title">Taniej kupić u NPC</div>
-        <div class="v-sub">Sklep NPC${town ? ` (${esc(town.town)})` : ""} <b>${fmt(shop)}</b> — craft kosztuje
+        <div class="v-sub">Sklep NPC${town ? ` (${esc(townLabel(town))})` : ""} <b>${fmt(shop)}</b> — craft kosztuje
           ${fmt(unitB)} (skup) / ${fmt(unit)} (kupno).${prodSell != null ? ` Rynek ${fmt(prodSell)} → <b>${fmtSigned(prodSell - shop)}</b> / szt. przy odsprzedaży.` : ""}</div>
       </div>`;
     } else if (prodSell != null) {
@@ -675,7 +725,7 @@
       <div class="t c-shop">${ico("shop")}Kup u NPC</div>
       ${shopAvail
         ? `<div class="v">${fmt(shop)}</div>
-           <div class="s">${town ? `${esc(town.town)} · ` : ""}podatek ${TOWN_TAX}%</div>${profitLine(shop)}`
+           <div class="s">${town ? `${esc(townLabel(town))} · ` : ""}${town?.lux ? "ceny kryształów: rynek / crystallize" : `podatek ${TOWN_TAX}%`}</div>${profitLine(shop)}`
         : `<div class="v na">nie ma w sklepie</div>`}
       <div class="s">sprzedaż do NPC <b>${sellToNpc}</b></div>
     </div>`;
@@ -1021,7 +1071,7 @@
       const market = priceFor(cry.id, "sell").value;
       const perCry = r.unit / cry.qty;
       rows.push({ it, cry, src, unit: r.unit, perCry, market, missing: r.missing,
-        town: src === "shop" ? chosenTown(it.id)?.town : null, recipe: r.recipe });
+        town: src === "shop" ? townLabel(chosenTown(it.id) || { town: "" }) : null, recipe: r.recipe });
     }
     rows.sort((a, b) => (a.missing ? 1 : 0) - (b.missing ? 1 : 0) || a.perCry - b.perCry);
     cryCache = rows;
@@ -1513,12 +1563,13 @@
 
   // ---------- init ----------
   async function init() {
-    const [data, prices, duals, crystals, shops] = await Promise.all([
+    const [data, prices, duals, crystals, shops, luxury] = await Promise.all([
       fetch("data/recipes.json").then((r) => r.json()),
       loadMarket(),
       fetch("data/duals.json").then((r) => r.json()).catch(() => null),
       fetch("data/crystals.json").then((r) => r.json()).catch(() => null),
       fetch("data/shops.json").then((r) => r.json()).catch(() => null), // materials sold by NPCs (gemstones…)
+      fetch("data/luxury.json").then((r) => r.json()).catch(() => null), // Luxury Shop: items for crystals
     ]);
     if (shops) Object.assign(state.shopTowns, shops.shops);
     state.items = data.items;
@@ -1535,6 +1586,17 @@
     if (crystals) {
       mergeItems(crystals.items);
       Object.assign(state.shopTowns, crystals.shops);
+    }
+    if (luxury) {
+      // Luxury Shop offers join the item's NPC shops, priced in crystals (see townPrice)
+      for (const [id, offers] of Object.entries(luxury.items)) {
+        if (!state.items[id]) continue;
+        const lux = offers.map((o) => {
+          const npc = luxury.npcs[o.npc] || {};
+          return { town: `${npc.town || ""} Luxury${npc.name ? ` (${npc.name})` : ""}`.trim(), rate: 0, lux: o.cost };
+        });
+        state.shopTowns[id] = (state.shopTowns[id] || []).concat(lux);
+      }
     }
     for (const r of state.recipes) {
       state.recipeById.set(r.id, r);
@@ -1560,7 +1622,8 @@
     $("#prices-meta").innerHTML = (live
       ? `Ceny z <a href="https://l2legacy-tools.pages.dev/#market" target="_blank" rel="noopener">l2legacy-tools.pages.dev</a>, aktualizacja ${esc(prices.updated)} (serwer sprawdza co 10 min, pobiera tylko po zmianie).`
       : `Tabela „Server: ${esc(prices.server)}”, aktualizacja ${esc(prices.updated)} (kopia lokalna — l2legacy-tools niedostępne).`)
-      + ` Sklep NPC = standardowa cena itemu z lineage2wiki.org.`;
+      + ` Sklep NPC = standardowa cena itemu z lineage2wiki.org. Luxury Shop (Giran) = cena w kryształach`
+      + ` × najtańszy kryształ (kupno na rynku albo crystallize).`;
 
     bind();
     route();
