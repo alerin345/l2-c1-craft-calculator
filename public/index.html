@@ -31,7 +31,21 @@
       <button class="tab" data-nav="crystals" role="tab">Krystalizacja</button>
       <button class="tab" data-nav="prices" role="tab">Ceny</button>
     </nav>
+
+    <div class="price-key" aria-label="Źródła cen">
+      <span class="pk shop"><svg class="i" aria-hidden="true"><use href="#i-shop"/></svg>NPC <span>sklep w mieście</span></span>
+      <span class="pk buy"><svg class="i" aria-hidden="true"><use href="#i-buy"/></svg>Skup <span>wystawiasz zlecenie i czekasz (MAX Buy)</span></span>
+      <span class="pk sell"><svg class="i" aria-hidden="true"><use href="#i-sell"/></svg>Kupno <span>kupujesz od ręki (MIN Sell)</span></span>
+      <span class="pk-hint">podświetlona cena = najtańsza droga</span>
+    </div>
   </header>
+
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-shop" viewBox="0 0 24 24"><path d="M3 21h18M3 9l2-5h14l2 5M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0M5 12v9M19 12v9M10 21v-5h4v5"/></symbol>
+    <symbol id="i-buy" viewBox="0 0 24 24"><path d="M6 3h12M6 21h12M7 3v3a5 5 0 0 0 10 0V3M7 21v-3a5 5 0 0 1 10 0v3"/></symbol>
+    <symbol id="i-sell" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></symbol>
+    <symbol id="i-ok" viewBox="0 0 24 24"><path d="M5 12l5 5L20 7"/></symbol>
+  </svg>
 
   <main>
     <!-- Catalog (home) -->
@@ -100,21 +114,30 @@
 
           <div class="table-scroll">
             <table class="grid catalog" id="catalog-table">
-              <thead><tr>
-                <th>Item</th>
-                <th class="num hide-sm">Lvl</th>
-                <th class="num grp-buy" title="Koszt 1 szt. przy matsach kupionych przez skup (MAX Buy)">Koszt (skup)</th>
-                <th class="num grp-sell" title="Koszt 1 szt. przy matsach kupionych z rynku (MIN Sell)">Koszt (kupno)</th>
-                <th class="num" title="Cena produktu na rynku (MIN Sell)">Rynek</th>
-                <th class="num" title="Rynek − koszt (kupno)">Zysk</th>
-                <th class="num col-cry" title="Ile kryształów daje crystallize gotowego itemu">Cry</th>
-                <th class="num col-cry" title="Koszt (kupno) ÷ liczba kryształów. Zielone = taniej niż kryształ na rynku (MIN Sell)">Cena / cry</th>
-                <th class="num grp-shop hide-sm" title="Standardowa cena w sklepie NPC">NPC</th>
-              </tr></thead>
+              <thead>
+                <tr class="grp">
+                  <th></th><th class="hide-sm"></th>
+                  <th colspan="2" class="grp-span sep">Koszt craftu · matsy przez…</th>
+                  <th colspan="2" class="grp-span sep">Gotowy item</th>
+                  <th class="sep"></th><th class="col-cry"></th><th class="col-cry"></th>
+                </tr>
+                <tr>
+                  <th>Item</th>
+                  <th class="num hide-sm">Lvl</th>
+                  <th class="num grp-buy sep" title="Koszt 1 szt. przy matsach kupionych przez skup (MAX Buy)"><svg class="i" aria-hidden="true"><use href="#i-buy"/></svg> Skup</th>
+                  <th class="num grp-sell" title="Koszt 1 szt. przy matsach kupionych od ręki z rynku (MIN Sell)"><svg class="i" aria-hidden="true"><use href="#i-sell"/></svg> Kupno</th>
+                  <th class="num grp-shop sep" title="Cena gotowego itemu w sklepie NPC (najtańsze miasto)"><svg class="i" aria-hidden="true"><use href="#i-shop"/></svg> NPC</th>
+                  <th class="num" title="Cena gotowego itemu na rynku (MIN Sell)">Rynek</th>
+                  <th class="num sep" title="Rynek − koszt (kupno)">Zysk</th>
+                  <th class="num col-cry" title="Ile kryształów daje crystallize gotowego itemu">Cry</th>
+                  <th class="num col-cry" title="Koszt (kupno) ÷ liczba kryształów. Zielone = taniej niż kryształ na rynku (MIN Sell)">Cena / cry</th>
+                </tr>
+              </thead>
               <tbody></tbody>
             </table>
           </div>
           <p class="muted small legend">
+            <span class="p best buy"><svg class="i" aria-hidden="true"><use href="#i-ok"/></svg>123</span> najtańsza droga zdobycia itemu (craft albo sklep NPC) ·
             <span class="missing">*</span> koszt niepełny — brakuje ceny części składników (liczone jako 0).
             Koszt uwzględnia szansę craftu i najtańszy wariant receptury.
           </p>
@@ -159,7 +182,7 @@
         </table>
       </div>
       <p class="muted small legend">
-        Każdy item liczony jest z najtańszego źródła: sklep NPC (najtańsze miasto, narzut miasta z lineage2wiki C1, podatek zamku 0%),
+        Każdy item liczony jest z najtańszego źródła: sklep NPC (cena bazowa, podatek w miastach 0%),
         dual u Blacksmitha (2 miecze + adena), craft z matsów albo rynek. Kryształy z crystallize wg lineage2wiki C1 (grade kryształu = grade itemu).
       </p>
     </section>
@@ -181,8 +204,8 @@
       <div class="table-scroll">
         <table class="grid" id="prices-table">
           <thead><tr>
-            <th>Item</th><th class="num grp-buy">MAX Buy (skup)</th><th class="num grp-sell">MIN Sell (kupno)</th>
-            <th class="num hide-sm">Zmiana</th><th class="num hide-sm">Last</th><th class="num grp-shop">Sklep NPC</th><th></th>
+            <th>Item</th><th class="num grp-buy"><svg class="i" aria-hidden="true"><use href="#i-buy"/></svg> Skup (MAX Buy)</th><th class="num grp-sell"><svg class="i" aria-hidden="true"><use href="#i-sell"/></svg> Kupno (MIN Sell)</th>
+            <th class="num hide-sm">Zmiana</th><th class="num hide-sm">Last</th><th class="num grp-shop"><svg class="i" aria-hidden="true"><use href="#i-shop"/></svg> Sklep NPC</th><th></th>
           </tr></thead>
           <tbody></tbody>
         </table>
