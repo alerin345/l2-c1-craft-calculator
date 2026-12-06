@@ -447,3 +447,11 @@ svg.i {
 .piece-ways { font-size: 11.5px; }
 .piece-ways .c-market { color: var(--muted); }
 @media (max-width: 640px) { .set-card .item-sub { display: block; } }
+.set-note { font-size: 12.5px; color: var(--sell); margin: -2px 0 2px; }
+.set-note b { font-weight: 600; }
+.set-note.ok { color: var(--shop); }
+.tag-not-npc { font-size: 11px; color: var(--sell); margin-top: 2px; }
+.editable { cursor: pointer; border-bottom: 1px dashed var(--muted); }
+.editable[data-own] { border-bottom-color: var(--gold); }
+.editable:hover { filter: brightness(1.25); }
+.price-input.editing { width: 96px; }

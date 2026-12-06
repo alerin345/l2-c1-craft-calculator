@@ -246,6 +246,17 @@
     setPrice(id, "buy", raw);
     setPrice(id, "sell", raw);
   }
+  /**
+   * Attributes making a shown market price editable on click (see the "data-edit" click handler).
+   * A price saved for both columns at once (or shown from the other column) is changed in both.
+   */
+  function editAttrs(id, col) {
+    const o = state.overrides[id];
+    const own = o && Object.prototype.hasOwnProperty.call(o, col);
+    const both = marketPrice(id, col) == null || (own && o.buy === o.sell && "buy" in o && "sell" in o);
+    return `data-edit="${esc(id)}" data-col="${col}" data-both-edit="${both ? 1 : 0}" title="${own ? "Twoja cena · " : ""}kliknij, aby zmienić cenę"` +
+      (own ? ' data-own="1"' : "");
+  }
   function setTown(id, town) {
     const o = Object.assign({}, state.overrides[id]);
     if (town) o.town = town; else delete o.town;
@@ -937,11 +948,11 @@
         if (r.decision === "craft") return `<td class="num" title="koszt craftu 1 szt.">${priceTag(col, r.unit, true, '<span class="tag craft">craft</span>', digits(r.unit), false)}</td>`;
         if (r.price.source === "shop") {
           const m = marketPrice(id, col);
-          return `<td class="num">${m != null ? priceTag(col, m, false, "", digits(m)) : '<span class="p na">—</span>'}</td>`;
+          return `<td class="num">${m != null ? `<span class="editable" ${editAttrs(id, col)}>${priceTag(col, m, false, "", digits(m))}</span>` : '<span class="p na">—</span>'}</td>`;
         }
         const fb = r.price.source === "fallback";
-        const title = fb ? ` title="brak ceny ${COL_LABEL[col]} — użyto ceny z drugiej kolumny"` : "";
-        return `<td class="num"${title}><span class="p best ${col} ${fb ? "fallback" : ""}">${fmt(r.unit, digits(r.unit))}</span></td>`;
+        const title = fb ? ` title="brak ceny ${COL_LABEL[col]} — użyto ceny z drugiej kolumny · kliknij, aby zmienić"` : "";
+        return `<td class="num"${title}><span class="p best ${col} ${fb ? "fallback" : ""} editable" ${editAttrs(id, col)}>${fmt(r.unit, digits(r.unit))}</span></td>`;
       };
       const sumCell = (col, sep = "") => {
         const r = act[col];
@@ -1264,9 +1275,9 @@
   };
 
   /**
-   * Ways to get one piece: craft skup/kupno, NPC shop, market MIN Sell, and the cheapest of them.
-   * A craft with missing ingredient prices is kept (flagged `inc`, understated) but only competes for
-   * the cheapest way when nothing complete is left.
+   * One set piece priced three ways: craft with mats via skup (buy) or kupno (sell), and "npc": the
+   * NPC shop (incl. Luxury) when it sells the piece, otherwise crafted with mats via kupno. A craft with
+   * missing ingredient prices is kept but flagged (`inc`), because it is understated.
    */
   function pieceCost(id, memo) {
     const list = state.byProduct.get(id) || [];
@@ -1281,36 +1292,35 @@
       inc[col] = !!best?.missing;
     }
     const shop = inShop(id) ? shopPrice(id) : null;
-    const market = marketPrice(id, "sell");
-    const all = [["buy", craft.buy], ["sell", craft.sell], ["shop", shop], ["market", market]];
-    let best = cheapest(all.filter(([k]) => !inc[k]));
-    let bestInc = false;
-    if (!best) { best = cheapest(all); bestInc = !!best; }
-    return { buy: craft.buy, sell: craft.sell, shop, market, inc, best, bestInc,
-      bestVal: best ? all.find((w) => w[0] === best)[1] : null, town: shop != null ? chosenTown(id) : null };
+    const npc = shop != null ? { v: shop, src: "shop", inc: false }
+      : craft.sell != null ? { v: craft.sell, src: "craft", inc: inc.sell } : { v: null, src: null, inc: false };
+    return { buy: craft.buy, sell: craft.sell, shop, inc, npc, town: shop != null ? chosenTown(id) : null };
   }
 
+  const SET_WAYS = ["buy", "sell", "npc"];
   function setRows() {
     const memo = new Map();
     return armorSets().map((set) => {
       const pieces = set.pieces.map((p) => ({ ...p, on: pieceOn(set, p), cost: pieceCost(p.it.id, memo) }));
       const on = pieces.filter((p) => p.on);
       const total = {};
-      for (const k of ["buy", "sell", "shop", "market", "mix"]) {
+      for (const k of SET_WAYS) {
         let sum = 0, miss = 0, inc = 0;
         for (const p of on) {
-          const v = k === "mix" ? p.cost.bestVal : p.cost[k];
+          const v = k === "npc" ? p.cost.npc.v : p.cost[k];
           if (v == null) { miss++; continue; }
           sum += v;
-          if (k === "mix" ? p.cost.bestInc : p.cost.inc[k]) inc++;
+          if (k === "npc" ? p.cost.npc.inc : p.cost.inc[k]) inc++;
         }
         total[k] = { sum, miss, inc };
       }
-      return { set, pieces, on: on.length, total };
+      // pieces the NPC way does not get from an NPC (crafted with mats via kupno, or no price at all)
+      const notNpc = on.filter((p) => p.cost.npc.src !== "shop");
+      const best = cheapest(SET_WAYS.map((k) => [k, total[k].miss || total[k].inc ? null : total[k].sum]));
+      return { set, pieces, on: on.length, total, notNpc, best };
     });
   }
 
-  const WAY_SHORT = { buy: "craft · skup", sell: "craft · kupno", shop: "NPC", market: "rynek" };
   function renderSets() {
     const all = setRows();
     const q = norm(setView.q || "");
@@ -1323,8 +1333,8 @@
       Object.keys(SET_TYPE).map((t) => chip("stype", t, SET_TYPE[t], byGrade.filter((r) => r.set.type === t).length, setView.type === t)).join("");
     const rows = byGrade.filter((r) => !setView.type || r.set.type === setView.type);
     const gi = (g) => GRADES.indexOf(g);
-    const mixKey = (r) => (r.total.mix.miss ? Infinity : r.total.mix.sum);
-    rows.sort(setView.sort === "mix" ? (a, b) => mixKey(a) - mixKey(b) || a.set.name.localeCompare(b.set.name)
+    const bestKey = (r) => (r.best ? r.total[r.best].sum : Infinity);
+    rows.sort(setView.sort === "mix" ? (a, b) => bestKey(a) - bestKey(b) || a.set.name.localeCompare(b.set.name)
       : setView.sort === "name" ? (a, b) => a.set.name.localeCompare(b.set.name)
       : (a, b) => gi(a.set.grade) - gi(b.set.grade) || a.set.name.localeCompare(b.set.name));
     $("#set-sort").value = setView.sort;
@@ -1336,13 +1346,16 @@
     const marks = (x) => (x.inc ? '<span class="missing" title="koszt craftu części bez pełnych cen składników">*</span>' : "") +
       (x.miss ? ` <span class="missing" title="${x.miss} ${x.miss === 1 ? "część" : "części"} bez ceny tą drogą — nie wliczone">+${x.miss} bez ceny</span>` : "");
     $("#sets-list").innerHTML = rows.map((r) => {
-      const t = r.total;
-      // whole set bought one way: only complete totals compete for the highlight
-      const best = cheapest(["buy", "sell", "shop", "market"].map((k) => [k, t[k].miss || t[k].inc ? null : t[k].sum]));
-      const line = (k, label, kind) => `<div class="set-way ${best === k ? "best" : ""}">
-          <span class="c-${kind || "market"}">${kind ? ico(kind) : ""} ${label}</span>
+      const t = r.total, best = r.best;
+      const line = (k, label, kind, sub = "") => `<div class="set-way ${best === k ? "best" : ""}">
+          <span class="c-${kind}">${ico(kind)} ${label}${sub}</span>
           <span class="num">${t[k].miss === r.on ? '<span class="p na">—</span>'
-            : priceTag(kind || "", t[k].sum, best === k && !!kind) + marks(t[k])}</span></div>`;
+            : priceTag(kind, t[k].sum, best === k) + marks(t[k])}</span></div>`;
+      const craftedIn = r.notNpc.filter((p) => p.cost.npc.src === "craft");
+      const npcNote = r.notNpc.length
+        ? `<div class="set-note">nie od NPC${craftedIn.length ? " (craft, matsy z kupna)" : ""}: ${r.notNpc.map((p) =>
+            `<b>${esc(p.it.name)}</b>${p.cost.npc.src ? "" : " — brak ceny"}`).join(", ")}</div>`
+        : `<div class="set-note ok">wszystkie części od NPC</div>`;
       const open = !!setView.open[r.set.id];
       return `<div class="card set-card">
         <div class="set-head">
@@ -1350,27 +1363,29 @@
           <div><div class="item-name">${esc(r.set.name)} ${gradeHtml(r.set.grade)}</div>
           <div class="item-sub">${SET_TYPE[r.set.type] || ""} · ${r.on} ${r.on === 1 ? "część" : "części"}</div></div>
         </div>
-        ${line("buy", "Craft · skup", "buy")}
-        ${line("sell", "Craft · kupno", "sell")}
-        ${line("shop", "NPC", "shop")}
-        ${line("market", "Rynek (MIN Sell)", "")}
-        <div class="set-way mix"><span>Najtaniej (każda część osobno)</span>
-          <span class="num"><b>${t.mix.miss === r.on ? "—" : fmt(t.mix.sum)}</b>${marks(t.mix)}</span></div>
+        ${line("buy", "Craft · matsy ze skupu", "buy")}
+        ${line("sell", "Craft · matsy z kupna", "sell")}
+        ${line("npc", "NPC, reszta craft (kupno)", "shop")}
+        ${npcNote}
         <details class="set-parts" data-set-open="${esc(r.set.id)}" ${open ? "open" : ""}>
           <summary>Części setu</summary>
-          <table class="grid set-table"><thead><tr><th></th><th>Część</th><th class="num">Najtaniej</th></tr></thead><tbody>
+          <table class="grid set-table"><thead><tr><th></th><th>Część</th><th class="num">NPC / craft</th></tr></thead><tbody>
           ${r.pieces.map((p) => {
             const c = p.cost, rec = bestRecipe(p.it.id);
             const name = rec ? `<a href="#r=${rec.id}">${esc(p.it.name)}</a>` : esc(p.it.name);
-            const kind = c.best === "market" ? "" : c.best;
+            const ways = [["buy", "skup"], ["sell", "kupno"], ["shop", "NPC"]].filter(([k]) => c[k] != null)
+              .map(([k, l]) => `<span class="c-${k}">${l} ${fmt(c[k])}${c.inc[k] ? "*" : ""}</span>`).join(" · ");
+            const npcCell = c.npc.src === "shop"
+              ? priceTag("shop", c.npc.v, true, "", 0, false) + (c.town ? `<div class="town">${esc(c.town.town)}</div>` : "")
+              : c.npc.src === "craft"
+                ? priceTag("sell", c.npc.v, true, c.npc.inc ? '<span class="missing">*</span>' : "", 0, false) + `<div class="tag-not-npc">nie od NPC · craft</div>`
+                : `<input class="price-input" type="number" min="0" inputmode="numeric" placeholder="cena" data-both="${esc(p.it.id)}" aria-label="Cena ${esc(p.it.name)}"><div class="tag-not-npc">nie od NPC</div>`;
             return `<tr class="${p.on ? "" : "off"}">
               <td><input type="checkbox" data-set-piece="${esc(r.set.id)}|${esc(p.it.id)}" ${p.on ? "checked" : ""} aria-label="Licz ${esc(p.it.name)}"></td>
               <td><div class="item-cell">${iconHtml(p.it)}<div><div class="item-name">${name}</div>
-                <div class="item-sub">${SLOT_NAME[p.slot]}${c.best ? ` · najtaniej: ${WAY_SHORT[c.best]}${c.best === "shop" && c.town ? ` (${esc(c.town.town)})` : ""}` : ""}</div>
-                <div class="item-sub piece-ways">${["buy", "sell", "shop", "market"].filter((k) => c[k] != null)
-                  .map((k) => `<span class="c-${k === "market" ? "market" : k}">${WAY_SHORT[k]} ${fmt(c[k])}${c.inc[k] ? "*" : ""}</span>`).join(" · ") || "brak cen"}</div></div></div></td>
-              <td class="num">${c.bestVal != null ? priceTag(kind, c.bestVal, !!kind, c.bestInc ? '<span class="missing">*</span>' : "", 0, false)
-                : `<input class="price-input" type="number" min="0" inputmode="numeric" placeholder="cena" data-both="${esc(p.it.id)}" aria-label="Cena ${esc(p.it.name)}">`}</td>
+                <div class="item-sub">${SLOT_NAME[p.slot]}${rec ? "" : " · bez receptury"}</div>
+                <div class="item-sub piece-ways">${ways || "brak cen"}</div></div></div></td>
+              <td class="num">${npcCell}</td>
             </tr>`;
           }).join("")}
           </tbody></table>
@@ -1572,6 +1587,23 @@
         renderCatalog();
         return;
       }
+      const ed = t.closest("[data-edit]");
+      if (ed) {
+        // swap the shown price for an input with the current value; change saves it, blur/Escape cancels
+        e.preventDefault();
+        const id = ed.dataset.edit, col = ed.dataset.col, both = ed.dataset.bothEdit === "1";
+        const cur = marketPrice(id, col) ?? marketPrice(id, col === "buy" ? "sell" : "buy");
+        const inp = document.createElement("input");
+        Object.assign(inp, { type: "number", min: 0, value: cur ?? "", className: "price-input inline editing" });
+        inp.inputMode = "numeric";
+        if (both) inp.dataset.both = id; else { inp.dataset.price = id; inp.dataset.col = col; }
+        inp.dataset.editing = "1";
+        inp.setAttribute("aria-label", `Cena ${itemName(id)}`);
+        ed.replaceWith(inp);
+        inp.focus();
+        inp.select();
+        return;
+      }
       const navEl = t.closest("[data-nav]");
       if (navEl) { e.preventDefault(); nav(navEl.dataset.nav); return; }
       const c = t.closest("[data-cat]");
@@ -1671,9 +1703,14 @@
       if (so) { if (e.target.open) setView.open[so] = 1; else delete setView.open[so]; save(LS_SETS, setView); }
     }, true);
 
-    // Enter in a price field commits it
+    // Enter in a price field commits it; Escape leaves an edited price as it was
     document.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && e.target.matches?.(".price-input")) e.target.blur();
+      if (e.key === "Escape" && e.target.dataset?.editing) { e.target.dataset.cancel = "1"; rerender(); }
+    });
+    // an edit left without a change goes back to the plain price
+    document.addEventListener("focusout", (e) => {
+      if (e.target.dataset?.editing && e.target.isConnected) setTimeout(() => { if (e.target.isConnected) rerender(); }, 0);
     });
 
     document.addEventListener("change", (e) => {
