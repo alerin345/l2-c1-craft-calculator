@@ -477,6 +477,7 @@
     }
     // whole armor sets ("karmian", "set doom") open the set on the Sety page
     for (const set of armorSets()) {
+      if (!setView.unavailable && !setAvailable(set)) continue;
       const hay = norm(`${set.name} ${SET_TYPE[set.type] || ""} set sety zestaw komplet ${set.pieces.map((p) => p.it.name).join(" ")}`);
       if (!words.every((w) => hay.includes(w))) continue;
       const n = norm(set.name);
@@ -1356,6 +1357,16 @@
     setCache = sets;
     return sets;
   }
+  /**
+   * A set the calculator can price: some body piece (top or full armor) can be crafted, bought from an
+   * NPC (incl. Luxury) or has a market price. lineage2wiki's C1 list also has items with none of that
+   * (e.g. every A and S grade armor but Blood Helm): they are in the game files but have no source
+   * here, so such sets are hidden unless asked for.
+   */
+  function setAvailable(set) {
+    const has = (id) => state.byProduct.has(id) || !!shopTowns(id) || marketPrice(id, "sell") != null || marketPrice(id, "buy") != null;
+    return set.pieces.some((p) => ["chest", "onepiece", "legs"].includes(p.slot) && !p.alt && has(p.it.id));
+  }
   const pieceOn = (set, p) => {
     const o = setView.off[set.id]?.[p.it.id];
     if (o != null) return !o;
@@ -1420,7 +1431,11 @@
 
   /** The list of sets to pick from (#sety). */
   function renderSets() {
-    const all = setRows();
+    const every = setRows();
+    const hidden = every.filter((r) => !setAvailable(r.set));
+    const all = setView.unavailable ? every : every.filter((r) => setAvailable(r.set));
+    $("#set-unavailable").checked = !!setView.unavailable;
+    $("#set-unavailable-n").textContent = hidden.length ? `(${hidden.length})` : "";
     const q = norm(setView.q || "");
     const byQ = all.filter((r) => !q || norm(r.set.name + " " + r.pieces.map((p) => p.it.name).join(" ")).includes(q));
     const grades = GRADES.filter((g) => all.some((r) => r.set.grade === g));
@@ -1448,7 +1463,7 @@
       return `<tr data-go="${setHref(r.set)}" tabindex="0">
         <td><div class="item-cell">${iconHtml(r.pieces.find((p) => p.on)?.it || r.pieces[0].it)}
           <div><div class="item-name">${esc(r.set.name)} ${gradeHtml(r.set.grade)}</div>
-          <div class="item-sub">${SET_TYPE[r.set.type] || ""} · ${r.on} ${plural(r.on, "część", "części", "części")}${r.notNpc.length && r.notNpc.length < r.on ? ` · ${r.notNpc.length} nie od NPC` : r.notNpc.length ? "" : " · wszystko od NPC"}</div></div>
+          <div class="item-sub">${setAvailable(r.set) ? "" : '<span class="tag-not-npc">brak źródła w C1</span> · '}${SET_TYPE[r.set.type] || ""} · ${r.on} ${plural(r.on, "część", "części", "części")}${r.notNpc.length && r.notNpc.length < r.on ? ` · ${r.notNpc.length} nie od NPC` : r.notNpc.length ? "" : " · wszystko od NPC"}</div></div>
         </div></td>
         ${cell("buy")}${cell("sell")}${cell("npc")}
       </tr>`;
@@ -1546,6 +1561,8 @@
         <h1 class="h1">Set ${esc(set.name)} ${gradeHtml(set.grade)}</h1>
         <div class="info muted">${SET_TYPE[set.type] || ""} · liczone ${on.length} z ${r.pieces.length} ${plural(r.pieces.length, "części", "części", "części")} · zaznacz części, które dają bonus setu</div>
       </div>
+      ${setAvailable(set) ? "" : `<div class="verdict warn-v"><div class="v-title">Tego setu nie da się zdobyć w kalkulatorze</div>
+        <div class="v-sub">Części są na liście itemów C1 z lineage2wiki, ale żadnej części korpusu nie da się scraftować, kupić u NPC (także w Luxury Shop) ani nie ma jej na rynku. Możesz wpisać cenę ręcznie.</div></div>`}
       ${setBonusHtml(set, r)}
       <div class="tiles">${tile("buy")}${tile("sell")}${tile("npc")}</div>
       ${scale}
@@ -1943,6 +1960,8 @@
           save(LS_SETS, setView);
           rerender();
         }
+      } else if (t.id === "set-unavailable") {
+        setView.unavailable = t.checked; renderSets();
       } else if (t.id === "set-sort") {
         setView.sort = t.value; renderSets();
       } else if (t.id === "cry-incomplete") {
