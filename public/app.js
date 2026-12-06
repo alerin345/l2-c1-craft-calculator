@@ -863,17 +863,22 @@
     const cry = crystalsOf(prod);
     if (!cry) return "";
     const m = priceFor(cry.id, "sell").value;
+    // standard price: NPC items/duals crystallized (C: Crimson Sword*Crimson Sword); used when the market has none
+    const std = crystalStd(cry.id);
+    const ref = m ?? std?.unit ?? null;
     const star = cost.sell.missing || cost.buy.missing ? '<span class="missing">*</span>' : "";
     const per = (col) => cost[col].unit / cry.qty;
-    const cmp = (v) => (m == null ? "" : v <= m ? "pos" : "neg");
+    const cmp = (v) => (ref == null ? "" : v <= ref ? "pos" : "neg");
     return `<div class="card">
       <h3>Po crystallize</h3>
       <div class="row">${iconHtml(state.items[cry.id])} ${esc(itemName(cry.id))} <b>${fmt(cry.qty)} szt.</b></div>
       <div class="row">Cena za 1 cry (skup) <b class="${cmp(per("buy"))}">${fmt(per("buy"), 1)}${star}</b></div>
       <div class="row">Cena za 1 cry (kupno) <b class="${cmp(per("sell"))}">${fmt(per("sell"), 1)}${star}</b></div>
+      ${std ? `<div class="row" title="${esc(`${std.it.name} kupiony u NPC i skrystalizowany`)}">Cena standard (NPC → crystallize) <b>${fmt(std.unit, 1)}</b></div>
+      <div class="row muted small">${esc(std.it.name)}</div>` : ""}
       <div class="row">Cry na rynku (MIN Sell) ${m != null ? `<b>${fmt(m)}</b>`
         : `<input class="price-input" type="number" min="0" inputmode="numeric" placeholder="cena" data-both="${cry.id}" aria-label="Cena ${esc(itemName(cry.id))}">`}</div>
-      ${m != null ? `<div class="row">Wartość cry vs koszt (kupno) <b class="${cmp(per("sell"))}">${fmtSigned(m * cry.qty - cost.sell.unit)}</b></div>` : ""}
+      ${ref != null ? `<div class="row">Wartość cry vs koszt (kupno${m == null ? ", cena standard" : ""}) <b class="${cmp(per("sell"))}">${fmtSigned(ref * cry.qty - cost.sell.unit)}</b></div>` : ""}
     </div>`;
   }
 
