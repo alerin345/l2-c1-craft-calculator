@@ -359,7 +359,8 @@
       show("item");
     } else if (h === "#ceny") show("prices");
     else if (h === "#krysztaly") show("crystals");
-    else if (h === "#sety") show("sets");
+    else if (h === "#sety") { setOnly = null; show("sets"); }
+    else if (/^#set=/.test(h)) { setOnly = decodeURIComponent(h.slice(5)); setView.open[setOnly] = 1; show("sets"); window.scrollTo({ top: 0 }); }
     else if (/^#k=[dcbas]$/.test(h)) { crystalPage.grade = h.slice(3); show("crystal"); }
     else {
       if (h === "#duale") Object.assign(catalog, { cat: "dual", sub: "", armor: "" });
@@ -414,6 +415,14 @@
       if (!words.every((w) => hay.includes(w))) continue;
       out.push({ pid: cid, it, crystal: g, score: -1, name: it.name });
     }
+    // whole armor sets ("karmian", "set doom") open the set on the Sety page
+    for (const set of armorSets()) {
+      const hay = norm(`${set.name} ${SET_TYPE[set.type] || ""} set sety zestaw komplet ${set.pieces.map((p) => p.it.name).join(" ")}`);
+      if (!words.every((w) => hay.includes(w))) continue;
+      const n = norm(set.name);
+      out.push({ set, it: set.pieces[0].it, score: n.startsWith(words.filter((w) => !/^(set|sety|zestaw|komplet)$/.test(w))[0] || "") ? 0.5 : 2.5,
+        name: set.name });
+    }
     for (const [pid, list] of state.byProduct) {
       const it = state.items[pid];
       const name = it?.name || list[0].name;
@@ -433,6 +442,14 @@
     const res = searchRecipes(q);
     activeIdx = res.length ? 0 : -1;
     ul.innerHTML = res.map((x, i) => {
+      if (x.set) {
+        const n = x.set.pieces.filter((p) => !p.alt).length;
+        return `<li role="option" data-go="#set=${encodeURIComponent(x.set.id)}" class="${i === 0 ? "active" : ""}">
+          ${iconHtml(x.it)}
+          <span class="name">Set ${esc(x.name)} ${gradeHtml(x.set.grade)}<span class="type-label">cały set · ${n} części · porównanie kosztu</span></span>
+          <span class="meta"></span>
+        </li>`;
+      }
       if (x.crystal) {
         const best = bestCrystalRow(x.crystal);
         return `<li role="option" data-go="#k=${x.crystal}" class="${i === 0 ? "active" : ""}">
@@ -1191,6 +1208,7 @@
     "shield aspis hoplon tunic robe rag stockings leggings gaiters breastplate mail shirt armor plate leather of the chain").split(" "));
   const SET_ALIAS = { "dark crystalline": "dark crystal" };
   let setCache = null;
+  let setOnly = null; // id of the one set shown after picking it in the global search (#set=<id>)
 
   /** Slot and body type of an armor piece: {slot, type} or null (cloaks, tattoos, non-armor). */
   function armorSlot(it) {
@@ -1331,7 +1349,12 @@
     const byGrade = byQ.filter((r) => !setView.grade || r.set.grade === setView.grade);
     $("#set-type-chips").innerHTML = chip("stype", "", "Każdy typ", null, !setView.type) +
       Object.keys(SET_TYPE).map((t) => chip("stype", t, SET_TYPE[t], byGrade.filter((r) => r.set.type === t).length, setView.type === t)).join("");
-    const rows = byGrade.filter((r) => !setView.type || r.set.type === setView.type);
+    let rows = byGrade.filter((r) => !setView.type || r.set.type === setView.type);
+    const only = setOnly && all.find((r) => r.set.id === setOnly);
+    if (only) rows = [only];
+    $("#set-only").innerHTML = only
+      ? `Pokazany jeden set z wyszukiwarki · <a href="#sety">pokaż wszystkie sety</a>` : "";
+    $("#set-only").classList.toggle("hidden", !only);
     const gi = (g) => GRADES.indexOf(g);
     const bestKey = (r) => (r.best ? r.total[r.best].sum : Infinity);
     rows.sort(setView.sort === "mix" ? (a, b) => bestKey(a) - bestKey(b) || a.set.name.localeCompare(b.set.name)
@@ -1615,9 +1638,9 @@
       const cg = t.closest("[data-cgrade]");
       if (cg) { cryView.grade = cg.dataset.cgrade; renderCrystals(); return; }
       const sg = t.closest("[data-sgrade]");
-      if (sg) { setView.grade = sg.dataset.sgrade; renderSets(); return; }
+      if (sg) { setView.grade = sg.dataset.sgrade; if (setOnly) { setOnly = null; history.replaceState(null, "", "#sety"); } renderSets(); return; }
       const st = t.closest("[data-stype]");
-      if (st) { setView.type = st.dataset.stype; renderSets(); return; }
+      if (st) { setView.type = st.dataset.stype; if (setOnly) { setOnly = null; history.replaceState(null, "", "#sety"); } renderSets(); return; }
       const cs = t.closest("[data-csrc]");
       if (cs) { cryView.src = cs.dataset.csrc; renderCrystals(); return; }
       const src = t.closest("[data-src]");
@@ -1775,7 +1798,11 @@
       qTimer = setTimeout(() => { catalog.q = e.target.value; renderCatalog(); }, 120);
     });
     $("#price-search").addEventListener("input", renderPrices);
-    $("#set-search").addEventListener("input", (e) => { setView.q = e.target.value; renderSets(); });
+    $("#set-search").addEventListener("input", (e) => {
+      setView.q = e.target.value;
+      if (setOnly) { setOnly = null; history.replaceState(null, "", "#sety"); }
+      renderSets();
+    });
     let cqTimer;
     $("#cry-search").addEventListener("input", (e) => {
       clearTimeout(cqTimer);

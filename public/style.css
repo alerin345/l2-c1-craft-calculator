@@ -455,3 +455,4 @@ svg.i {
 .editable[data-own] { border-bottom-color: var(--gold); }
 .editable:hover { filter: brightness(1.25); }
 .price-input.editing { width: 96px; }
+.set-only { margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); font-size: 13px; }
