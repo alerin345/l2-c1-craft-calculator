@@ -10,6 +10,7 @@
   const LS_CATALOG = "l2c1craft.catalog.v2";
   const LS_CRY = "l2c1craft.crystals.v1";
   const LS_PLAN = "l2c1craft.cryplan.v1";
+  const LS_SETS = "l2c1craft.sets.v1";
   const LS_MARKET ="l2c1craft.market.v1"; // last market table, offline fallback: {prices}
   const MARKET_API = "/api/prices"; // caching proxy (api/prices.js on Vercel)
   const MARKET_URL = "https://l2legacy-tools.pages.dev/market.json"; // direct, when the API is missing
@@ -347,6 +348,7 @@
       show("item");
     } else if (h === "#ceny") show("prices");
     else if (h === "#krysztaly") show("crystals");
+    else if (h === "#sety") show("sets");
     else if (/^#k=[dcbas]$/.test(h)) { crystalPage.grade = h.slice(3); show("crystal"); }
     else {
       if (h === "#duale") Object.assign(catalog, { cat: "dual", sub: "", armor: "" });
@@ -359,15 +361,16 @@
   }
   function show(view) {
     state.view = view;
-    for (const v of ["catalog", "item", "crystals", "crystal", "prices"]) $("#view-" + v).classList.toggle("hidden", v !== view);
+    for (const v of ["catalog", "item", "crystals", "crystal", "sets", "prices"]) $("#view-" + v).classList.toggle("hidden", v !== view);
     if (view === "catalog") renderCatalog();
     else if (view === "item") { renderDetail(); window.scrollTo({ top: 0 }); }
     else if (view === "crystals") renderCrystals();
     else if (view === "crystal") { renderCrystalPage(); window.scrollTo({ top: 0 }); }
+    else if (view === "sets") renderSets();
     else renderPrices();
     updateTabs();
   }
-  const VIEW_HASH = { catalog: "", crystals: "#krysztaly", prices: "#ceny" };
+  const VIEW_HASH = { catalog: "", crystals: "#krysztaly", sets: "#sety", prices: "#ceny" };
   function nav(view) {
     const hash = VIEW_HASH[view] ?? "";
     if (location.hash === hash || (!hash && !location.hash)) show(view);
@@ -383,6 +386,7 @@
     else if (state.view === "item") renderDetail();
     else if (state.view === "crystals") renderCrystals();
     else if (state.view === "crystal") renderCrystalPage();
+    else if (state.view === "sets") renderSets();
     else renderPrices();
   }
 
@@ -1162,6 +1166,221 @@
     return `<span class="tag">rynek</span>`;
   }
 
+  // ---------- armor sets ----------
+  // The data has no set list, so sets are built from item names: pieces of one set share the words
+  // left after dropping the slot words ("Karmian Tunic/Stockings/Gloves/Boots" -> "karmian",
+  // "Tunic of Doom", "Boots of Doom" -> "doom"), within one grade. Every body type (heavy, light,
+  // robe) gets its own set with the shared helmet, gloves and boots (+ shield for heavy). Pieces can be
+  // switched off per set when the guess is wrong; the choice is saved in the browser.
+  const setView = Object.assign({ grade: "", type: "", q: "", sort: "grade", off: {}, open: {} }, load(LS_SETS, {}));
+  const SLOT_ORDER = ["chest", "onepiece", "legs", "helmet", "gloves", "boots", "shield"];
+  const SLOT_NAME = { chest: "Góra", onepiece: "Full", legs: "Dół", helmet: "Hełm", gloves: "Rękawice", boots: "Buty", shield: "Tarcza" };
+  const SET_TYPE = { heavy: "Heavy", light: "Light", magic: "Robe" };
+  const SLOT_WORDS = new Set(("boots shoes gloves gauntlet gauntlets bracer hand helmet helm hood circlet cap headgear armet " +
+    "shield aspis hoplon tunic robe rag stockings leggings gaiters breastplate mail shirt armor plate leather of the chain").split(" "));
+  const SET_ALIAS = { "dark crystalline": "dark crystal" };
+  let setCache = null;
+
+  /** Slot and body type of an armor piece: {slot, type} or null (cloaks, tattoos, non-armor). */
+  function armorSlot(it) {
+    if (it.sub) {
+      const [slot] = it.sub.split("-");
+      return SLOT_ORDER.includes(slot) ? { slot, type: armorTypeOf(it.sub) } : null;
+    }
+    if (it.group !== "armor") return null;
+    const n = it.name.toLowerCase(), leather = /leather/.test(n);
+    if (/cloak|tattoo/.test(n)) return null;
+    if (/\b(boots|shoes)\b/.test(n)) return { slot: "boots", type: "" };
+    if (/\b(gloves|gauntlets?|bracer|hand)\b/.test(n)) return { slot: "gloves", type: "" };
+    if (/\b(helmet|helm|hood|circlet|cap|headgear|armet)\b/.test(n)) return { slot: "helmet", type: "" };
+    if (/\b(shield|aspis|hoplon|eldarake)\b/.test(n)) return { slot: "shield", type: "" };
+    if (/\bstockings\b/.test(n)) return { slot: "legs", type: "magic" };
+    if (/\b(leggings|gaiters)\b/.test(n)) return { slot: "legs", type: leather || /leggings/.test(n) ? "light" : "heavy" };
+    if (/\btunic\b/.test(n)) return { slot: "chest", type: "magic" };
+    if (/\b(robe|rag)\b/.test(n)) return { slot: "onepiece", type: "magic" };
+    if (/\barmor\b/.test(n)) return { slot: "onepiece", type: leather ? "light" : "heavy" };
+    if (/\b(breastplate|mail|shirt|plate|leather)\b/.test(n)) return { slot: "chest", type: leather ? "light" : "heavy" };
+    return null;
+  }
+  /** Name key shared by the pieces of one set: the words that are not slot words. */
+  function setKey(name) {
+    const words = norm(name.replace(/'s\b/gi, "")).split(" ");
+    let key = words.filter((w) => !SLOT_WORDS.has(w)).join(" ");
+    if (!key) key = words.filter((w) => !SLOT_WORDS.has(w) || /^(chain|leather|plate|the)$/.test(w))
+      .filter((w) => w !== "of" && !/^(boots|shoes|gloves|helmet|hood|shield|tunic|robe|stockings|gaiters|shirt|mail|armor)$/.test(w))[0] || "";
+    return SET_ALIAS[key] || key;
+  }
+  const titleCase = (s) => s.replace(/\b[a-z]/g, (c) => c.toUpperCase());
+
+  /** All guessed sets: [{id, name, grade, type, pieces: [{it, slot, alt}]}]. */
+  function armorSets() {
+    if (setCache) return setCache;
+    const groups = new Map();
+    for (const it of Object.values(state.items)) {
+      const sl = armorSlot(it);
+      if (!sl) continue;
+      const key = setKey(it.name);
+      if (!key) continue;
+      const g = it.grade || "none", gk = g + ":" + key;
+      if (!groups.has(gk)) groups.set(gk, { key, grade: g, items: [] });
+      groups.get(gk).items.push({ it, ...sl });
+    }
+    const sets = [];
+    for (const grp of groups.values()) {
+      const bodies = grp.items.filter((x) => ["chest", "legs", "onepiece"].includes(x.slot));
+      if (!bodies.length) continue;
+      const types = [...new Set(bodies.map((x) => x.type || "heavy"))];
+      // display name: the words every piece of the group starts with ("Full Plate", "Demon's"), else the key
+      const names = grp.items.map((x) => x.it.name.split(" "));
+      const prefix = [];
+      for (let i = 0; names.every((w) => i < w.length - 1 && w[i] === names[0][i]); i++) prefix.push(names[0][i]);
+      while (/^(of|the)$/i.test(prefix[prefix.length - 1] || "")) prefix.pop();
+      const base = prefix.length && setKey(prefix.join(" ")) === grp.key ? prefix.join(" ") : titleCase(grp.key);
+      for (const type of types) {
+        const parts = grp.items.filter((x) => (["chest", "legs", "onepiece"].includes(x.slot) ? (x.type || "heavy") === type
+          : x.slot !== "shield" || type === "heavy"));
+        if (parts.length < 3) continue;
+        parts.sort((a, b) => SLOT_ORDER.indexOf(a.slot) - SLOT_ORDER.indexOf(b.slot) || Number(a.it.id) - Number(b.it.id));
+        // a second item for the same slot (or a full armor next to top+bottom) starts switched off
+        const seen = new Set();
+        const pieces = parts.map((x) => {
+          const slotKey = x.slot === "onepiece" ? "chest" : x.slot;
+          const dup = seen.has(slotKey) || (x.slot === "legs" && seen.has("full"));
+          seen.add(slotKey);
+          if (x.slot === "onepiece") seen.add("full");
+          return { it: x.it, slot: x.slot, alt: dup };
+        });
+        const id = `${grp.grade}:${grp.key}:${type}`;
+        const many = types.length > 1;
+        sets.push({ id, name: base + (many ? ` (${SET_TYPE[type]})` : ""), grade: grp.grade, type, pieces });
+      }
+    }
+    setCache = sets;
+    return sets;
+  }
+  const pieceOn = (set, p) => {
+    const o = setView.off[set.id]?.[p.it.id];
+    return o == null ? !p.alt : !o;
+  };
+
+  /**
+   * Ways to get one piece: craft skup/kupno, NPC shop, market MIN Sell, and the cheapest of them.
+   * A craft with missing ingredient prices is kept (flagged `inc`, understated) but only competes for
+   * the cheapest way when nothing complete is left.
+   */
+  function pieceCost(id, memo) {
+    const list = state.byProduct.get(id) || [];
+    const craft = {}, inc = {};
+    for (const col of COLS) {
+      let best = null;
+      for (const r of list) {
+        const c = craftCost(r, col, memo);
+        if (!best || (best.missing && !c.missing) || (!!best.missing === !!c.missing && c.unit < best.unit)) best = c;
+      }
+      craft[col] = best ? best.unit : null;
+      inc[col] = !!best?.missing;
+    }
+    const shop = inShop(id) ? shopPrice(id) : null;
+    const market = marketPrice(id, "sell");
+    const all = [["buy", craft.buy], ["sell", craft.sell], ["shop", shop], ["market", market]];
+    let best = cheapest(all.filter(([k]) => !inc[k]));
+    let bestInc = false;
+    if (!best) { best = cheapest(all); bestInc = !!best; }
+    return { buy: craft.buy, sell: craft.sell, shop, market, inc, best, bestInc,
+      bestVal: best ? all.find((w) => w[0] === best)[1] : null, town: shop != null ? chosenTown(id) : null };
+  }
+
+  function setRows() {
+    const memo = new Map();
+    return armorSets().map((set) => {
+      const pieces = set.pieces.map((p) => ({ ...p, on: pieceOn(set, p), cost: pieceCost(p.it.id, memo) }));
+      const on = pieces.filter((p) => p.on);
+      const total = {};
+      for (const k of ["buy", "sell", "shop", "market", "mix"]) {
+        let sum = 0, miss = 0, inc = 0;
+        for (const p of on) {
+          const v = k === "mix" ? p.cost.bestVal : p.cost[k];
+          if (v == null) { miss++; continue; }
+          sum += v;
+          if (k === "mix" ? p.cost.bestInc : p.cost.inc[k]) inc++;
+        }
+        total[k] = { sum, miss, inc };
+      }
+      return { set, pieces, on: on.length, total };
+    });
+  }
+
+  const WAY_SHORT = { buy: "craft · skup", sell: "craft · kupno", shop: "NPC", market: "rynek" };
+  function renderSets() {
+    const all = setRows();
+    const q = norm(setView.q || "");
+    const byQ = all.filter((r) => !q || norm(r.set.name + " " + r.pieces.map((p) => p.it.name).join(" ")).includes(q));
+    const grades = GRADES.filter((g) => all.some((r) => r.set.grade === g));
+    $("#set-grade-chips").innerHTML = chip("sgrade", "", "Każdy", null, !setView.grade) +
+      grades.map((g) => chip("sgrade", g, GRADE_LABEL[g], byQ.filter((r) => r.set.grade === g).length, setView.grade === g, `data-g="${g}"`)).join("");
+    const byGrade = byQ.filter((r) => !setView.grade || r.set.grade === setView.grade);
+    $("#set-type-chips").innerHTML = chip("stype", "", "Każdy typ", null, !setView.type) +
+      Object.keys(SET_TYPE).map((t) => chip("stype", t, SET_TYPE[t], byGrade.filter((r) => r.set.type === t).length, setView.type === t)).join("");
+    const rows = byGrade.filter((r) => !setView.type || r.set.type === setView.type);
+    const gi = (g) => GRADES.indexOf(g);
+    const mixKey = (r) => (r.total.mix.miss ? Infinity : r.total.mix.sum);
+    rows.sort(setView.sort === "mix" ? (a, b) => mixKey(a) - mixKey(b) || a.set.name.localeCompare(b.set.name)
+      : setView.sort === "name" ? (a, b) => a.set.name.localeCompare(b.set.name)
+      : (a, b) => gi(a.set.grade) - gi(b.set.grade) || a.set.name.localeCompare(b.set.name));
+    $("#set-sort").value = setView.sort;
+    if (document.activeElement !== $("#set-search")) $("#set-search").value = setView.q || "";
+    const plural = (n, one, few, many) => (n === 1 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? few : many);
+    $("#sets-meta").textContent = `${rows.length} ${plural(rows.length, "set", "sety", "setów")} · koszt całego setu z wybranych części`;
+
+    // *  = some piece's craft lacks ingredient prices (understated); +n = n pieces with no price this way
+    const marks = (x) => (x.inc ? '<span class="missing" title="koszt craftu części bez pełnych cen składników">*</span>' : "") +
+      (x.miss ? ` <span class="missing" title="${x.miss} ${x.miss === 1 ? "część" : "części"} bez ceny tą drogą — nie wliczone">+${x.miss} bez ceny</span>` : "");
+    $("#sets-list").innerHTML = rows.map((r) => {
+      const t = r.total;
+      // whole set bought one way: only complete totals compete for the highlight
+      const best = cheapest(["buy", "sell", "shop", "market"].map((k) => [k, t[k].miss || t[k].inc ? null : t[k].sum]));
+      const line = (k, label, kind) => `<div class="set-way ${best === k ? "best" : ""}">
+          <span class="c-${kind || "market"}">${kind ? ico(kind) : ""} ${label}</span>
+          <span class="num">${t[k].miss === r.on ? '<span class="p na">—</span>'
+            : priceTag(kind || "", t[k].sum, best === k && !!kind) + marks(t[k])}</span></div>`;
+      const open = !!setView.open[r.set.id];
+      return `<div class="card set-card">
+        <div class="set-head">
+          <div class="set-icons">${r.pieces.filter((p) => p.on).map((p) => iconHtml(p.it)).join("")}</div>
+          <div><div class="item-name">${esc(r.set.name)} ${gradeHtml(r.set.grade)}</div>
+          <div class="item-sub">${SET_TYPE[r.set.type] || ""} · ${r.on} ${r.on === 1 ? "część" : "części"}</div></div>
+        </div>
+        ${line("buy", "Craft · skup", "buy")}
+        ${line("sell", "Craft · kupno", "sell")}
+        ${line("shop", "NPC", "shop")}
+        ${line("market", "Rynek (MIN Sell)", "")}
+        <div class="set-way mix"><span>Najtaniej (każda część osobno)</span>
+          <span class="num"><b>${t.mix.miss === r.on ? "—" : fmt(t.mix.sum)}</b>${marks(t.mix)}</span></div>
+        <details class="set-parts" data-set-open="${esc(r.set.id)}" ${open ? "open" : ""}>
+          <summary>Części setu</summary>
+          <table class="grid set-table"><thead><tr><th></th><th>Część</th><th class="num">Najtaniej</th></tr></thead><tbody>
+          ${r.pieces.map((p) => {
+            const c = p.cost, rec = bestRecipe(p.it.id);
+            const name = rec ? `<a href="#r=${rec.id}">${esc(p.it.name)}</a>` : esc(p.it.name);
+            const kind = c.best === "market" ? "" : c.best;
+            return `<tr class="${p.on ? "" : "off"}">
+              <td><input type="checkbox" data-set-piece="${esc(r.set.id)}|${esc(p.it.id)}" ${p.on ? "checked" : ""} aria-label="Licz ${esc(p.it.name)}"></td>
+              <td><div class="item-cell">${iconHtml(p.it)}<div><div class="item-name">${name}</div>
+                <div class="item-sub">${SLOT_NAME[p.slot]}${c.best ? ` · najtaniej: ${WAY_SHORT[c.best]}${c.best === "shop" && c.town ? ` (${esc(c.town.town)})` : ""}` : ""}</div>
+                <div class="item-sub piece-ways">${["buy", "sell", "shop", "market"].filter((k) => c[k] != null)
+                  .map((k) => `<span class="c-${k === "market" ? "market" : k}">${WAY_SHORT[k]} ${fmt(c[k])}${c.inc[k] ? "*" : ""}</span>`).join(" · ") || "brak cen"}</div></div></div></td>
+              <td class="num">${c.bestVal != null ? priceTag(kind, c.bestVal, !!kind, c.bestInc ? '<span class="missing">*</span>' : "", 0, false)
+                : `<input class="price-input" type="number" min="0" inputmode="numeric" placeholder="cena" data-both="${esc(p.it.id)}" aria-label="Cena ${esc(p.it.name)}">`}</td>
+            </tr>`;
+          }).join("")}
+          </tbody></table>
+        </details>
+      </div>`;
+    }).join("") || `<p class="muted">Brak setów dla wybranych filtrów.</p>`;
+    save(LS_SETS, setView);
+    updateTabs();
+  }
+
   // ---------- crystal page + purchase planner ----------
   const crystalPage = Object.assign({ grade: "d", target: 1000, off: {}, excluded: [] }, load(LS_PLAN, {}));
   const PLAN_SRC = { shop: "Sklep NPC", dual: "Dual", craft: "Craft", market: "Item z rynku", crystal: "Kryształ z rynku" };
@@ -1363,6 +1582,10 @@
       if (a) { catalog.armor = a.dataset.armor; catalog.sub = ""; renderCatalog(); return; }
       const cg = t.closest("[data-cgrade]");
       if (cg) { cryView.grade = cg.dataset.cgrade; renderCrystals(); return; }
+      const sg = t.closest("[data-sgrade]");
+      if (sg) { setView.grade = sg.dataset.sgrade; renderSets(); return; }
+      const st = t.closest("[data-stype]");
+      if (st) { setView.type = st.dataset.stype; renderSets(); return; }
       const cs = t.closest("[data-csrc]");
       if (cs) { cryView.src = cs.dataset.csrc; renderCrystals(); return; }
       const src = t.closest("[data-src]");
@@ -1444,6 +1667,8 @@
     // missing-panel open/close is remembered
     document.addEventListener("toggle", (e) => {
       if (e.target.classList?.contains("missing-box")) { catalog.missingOpen = e.target.open; save(LS_CATALOG, catalog); }
+      const so = e.target.dataset?.setOpen;
+      if (so) { if (e.target.open) setView.open[so] = 1; else delete setView.open[so]; save(LS_SETS, setView); }
     }, true);
 
     // Enter in a price field commits it
@@ -1485,6 +1710,17 @@
       } else if (t.dataset.planSrc) {
         crystalPage.off[t.dataset.planSrc] = !t.checked;
         save(LS_PLAN, crystalPage); renderPlan();
+      } else if (t.dataset.setPiece) {
+        const [sid, pid] = t.dataset.setPiece.split("|");
+        const set = armorSets().find((x) => x.id === sid), p = set?.pieces.find((x) => x.it.id === pid);
+        if (p) {
+          const o = Object.assign({}, setView.off[sid]);
+          if (t.checked === !p.alt) delete o[pid]; else o[pid] = !t.checked;
+          if (Object.keys(o).length) setView.off[sid] = o; else delete setView.off[sid];
+          renderSets();
+        }
+      } else if (t.id === "set-sort") {
+        setView.sort = t.value; renderSets();
       } else if (t.id === "cry-incomplete") {
         cryView.incomplete = t.checked; renderCrystals();
       } else if (t.id === "only-market") {
@@ -1502,6 +1738,7 @@
       qTimer = setTimeout(() => { catalog.q = e.target.value; renderCatalog(); }, 120);
     });
     $("#price-search").addEventListener("input", renderPrices);
+    $("#set-search").addEventListener("input", (e) => { setView.q = e.target.value; renderSets(); });
     let cqTimer;
     $("#cry-search").addEventListener("input", (e) => {
       clearTimeout(cqTimer);

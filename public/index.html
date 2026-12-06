@@ -29,6 +29,7 @@
     <nav class="tabs" role="tablist">
       <button class="tab" data-nav="catalog" role="tab">Katalog</button>
       <button class="tab" data-nav="crystals" role="tab">Krystalizacja</button>
+      <button class="tab" data-nav="sets" role="tab">Sety</button>
       <button class="tab" data-nav="prices" role="tab">Ceny</button>
     </nav>
 
@@ -193,6 +194,35 @@
       <div id="crystal-detail"></div>
     </section>
 
+    <!-- Armor sets: cost of a whole set, per way of getting it (#sety) -->
+    <section id="view-sets" class="view hidden">
+      <div class="results-head">
+        <div>
+          <h1 class="h1">Sety zbroi — porównanie</h1>
+          <p class="muted small" id="sets-meta"></p>
+        </div>
+        <div class="results-tools">
+          <input id="set-search" type="search" placeholder="Filtruj sety… (np. Karmian)" aria-label="Filtruj sety">
+          <select id="set-sort" aria-label="Sortowanie">
+            <option value="grade">Sortuj: grade</option>
+            <option value="mix">Sortuj: najtańszy set</option>
+            <option value="name">Sortuj: nazwa</option>
+          </select>
+        </div>
+      </div>
+      <div class="cry-filters">
+        <div class="chips" id="set-grade-chips" role="group" aria-label="Grade"></div>
+        <div class="chips" id="set-type-chips" role="group" aria-label="Typ zbroi"></div>
+      </div>
+      <div class="sets-list" id="sets-list"></div>
+      <p class="muted small legend">
+        Sety są rozpoznawane po nazwach części (np. Karmian Tunic, Stockings, Gloves, Boots), bo dane nie mają listy setów —
+        jeśli część nie należy do setu, odznacz ją w „Części setu”. Każdy wiersz to koszt całego setu zdobytego jedną drogą;
+        „Najtaniej” bierze każdą część z jej najtańszego źródła (craft, NPC — także Luxury Shop za kryształy — albo rynek).
+        <span class="missing">*</span> = koszt craftu niepełny (brak cen części składników) ·
+        <span class="missing">+n bez ceny</span> = tyle części nie ma ceny tą drogą (nie wliczone). Podświetlona jest najtańsza pełna droga.
+      </p>
+    </section>
     <!-- Prices -->
     <section id="view-prices" class="view hidden">
       <div class="results-head">

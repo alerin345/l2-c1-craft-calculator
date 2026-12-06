@@ -430,3 +430,20 @@ svg.i {
 .plan-ex { margin: 10px 0 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .pill-btn { font: inherit; font-size: 12px; padding: 1px 9px; border-radius: 99px; background: var(--panel-2); color: var(--muted); border: 1px solid var(--line); cursor: pointer; }
 .pill-btn:hover { border-color: var(--gold); color: var(--text); }
+
+/* armor sets */
+.sets-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; margin-bottom: 12px; }
+.set-card { display: flex; flex-direction: column; gap: 6px; }
+.set-head { display: flex; flex-direction: column; gap: 8px; margin-bottom: 4px; }
+.set-icons { display: flex; gap: 4px; flex-wrap: wrap; }
+.set-way { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 3px 0; }
+.set-way .c-market { color: var(--muted); }
+.set-way.mix { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 2px; }
+.set-parts summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-top: 4px; }
+.set-table { width: 100%; margin-top: 8px; }
+.set-table th, .set-table td { padding: 6px 6px; }
+.set-table tr.off { opacity: .45; }
+.set-table .price-input { width: 96px; }
+.piece-ways { font-size: 11.5px; }
+.piece-ways .c-market { color: var(--muted); }
+@media (max-width: 640px) { .set-card .item-sub { display: block; } }
