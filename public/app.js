@@ -132,15 +132,13 @@
   const TOWN_TAX = 0;
   /**
    * Price in a town shop: base price plus the town tax (0%). A Luxury Shop entry (`t.lux`) is paid in
-   * crystals instead, valued at the cheapest crystal: on the market or from crystallizing.
+   * crystals instead, valued at the standard NPC crystal price (see crystalStd).
    */
   const townPrice = (id, t) => (t?.lux ? luxuryPrice(t.lux) : Math.round(basePrice(id) * (1 + TOWN_TAX / 100)));
   /** Town used for the item's shop price: the user's pick, otherwise the cheapest one. */
   function chosenTown(id) {
     let towns = shopTowns(id);
     if (!towns) return null;
-    if (noLux) towns = towns.filter((t) => !t.lux); // valuing crystals: Luxury Shop left out (no cycle)
-    if (!towns.length) return null;
     const pick = state.overrides[id]?.town;
     const p = (t) => townPrice(id, t) ?? Infinity;
     return towns.find((t) => t.town === pick) || towns.reduce((a, b) => (p(b) < p(a) ? b : a));
@@ -148,42 +146,57 @@
   function shopPrice(id) {
     const t = chosenTown(id);
     if (t) return townPrice(id, t);
-    return shopTowns(id) ? null : basePrice(id); // only a Luxury Shop sells it and it is left out now
+    return shopTowns(id) ? null : basePrice(id);
   }
   const townLabel = (t) => (t.lux ? `${t.town}: ${luxText(t.lux)}` : t.town);
   const townsTitle = (id) => `${fmt(shopPrice(id))} (podatek ${TOWN_TAX}%) w: ${shopTowns(id).map(townLabel).join(", ")}`;
 
   // ---------- Luxury Shop (items traded for crystals) ----------
-  let noLux = false; // true while valuing crystals, so Luxury Shop prices never depend on themselves
   const cryUnitCache = new Map();
   /** "95× C + 475× D" */
   const luxText = (cost) => cost.map((c) => (c.id === ADENA_ID ? `${fmt(c.qty)} adena`
     : `${fmt(c.qty)}× ${(Object.keys(CRYSTAL_ID).find((g) => CRYSTAL_ID[g] === c.id) || "?").toUpperCase()}`)).join(" + ");
+  /** Base price of an item sold in a regular town NPC shop (not the Luxury Shop), else null. */
+  const npcOnlyPrice = (id) => (shopTowns(id)?.some((t) => !t.lux) && basePrice(id)
+    ? Math.round(basePrice(id) * (1 + TOWN_TAX / 100)) : null);
   /**
-   * Cheapest price of one crystal `cid`: buying it on the market (kupno) or crystallizing the cheapest
-   * item with a full cost (NPC shop, dual, craft, market). Items from the Luxury Shop are left out.
+   * Standard price of one crystal `cid`: the cheapest way to get it by crystallizing something bought
+   * only from town NPCs — an NPC shop item, or a Blacksmith dual made of NPC swords + adena (for C
+   * that is Crimson Sword*Crimson Sword: (2 × 967 000 + 34 800) / 784 ≈ 2511 per crystal).
+   * The market price is not used: the crystal is often missing from the market table or listed at
+   * odd prices. Neither are crafts or user overrides, so the value is stable.
+   * Returns {unit, it} (the source item) or null.
    */
-  function crystalUnit(cid) {
+  function crystalStd(cid) {
     if (cryUnitCache.has(cid)) return cryUnitCache.get(cid);
-    cryUnitCache.set(cid, null);
-    const prev = noLux;
-    noLux = true;
-    let best = priceFor(cid, "sell").value ?? Infinity;
-    try {
-      const memo = new Map();
-      for (const it of Object.values(state.items)) {
-        const cry = crystalsOf(it);
-        if (!cry || cry.id !== cid) continue;
-        const r = evalItem(it.id, "sell", memo);
-        if (r.decision !== "missing" && !r.missing) best = Math.min(best, r.unit / cry.qty);
+    let best = null;
+    for (const it of Object.values(state.items)) {
+      const cry = crystalsOf(it);
+      if (!cry || cry.id !== cid) continue;
+      let cost = npcOnlyPrice(it.id);
+      for (const r of state.byProduct.get(it.id) || []) {
+        if (r.kind !== "dual") continue;
+        let sum = 0;
+        for (const ing of r.ingredients) {
+          const u = ing.id === ADENA_ID ? 1 : npcOnlyPrice(ing.id);
+          if (u == null) { sum = null; break; }
+          sum += u * ing.qty;
+        }
+        if (sum != null && (cost == null || sum < cost)) cost = sum;
       }
-    } finally {
-      noLux = prev;
+      if (cost == null) continue;
+      const unit = cost / cry.qty;
+      if (!best || unit < best.unit) best = { unit, it };
     }
-    const v = isFinite(best) ? best : null;
-    cryUnitCache.set(cid, v);
-    return v;
+    cryUnitCache.set(cid, best);
+    return best;
   }
+  const crystalUnit = (cid) => crystalStd(cid)?.unit ?? null;
+  /** "C 2511,2 (Crimson Sword*Crimson Sword) · D 550 (Leather Boots)" for a Luxury Shop price. */
+  const luxCryText = (cost) => cost.filter((c) => c.id !== ADENA_ID).map((c) => {
+    const s = crystalStd(c.id), g = (Object.keys(CRYSTAL_ID).find((k) => CRYSTAL_ID[k] === c.id) || "?").toUpperCase();
+    return s ? `${g} ${fmt(s.unit, 1)} (${s.it.name})` : `${g} —`;
+  }).join(" · ");
   /** Adena worth of a Luxury Shop price [{id, qty}], or null when a crystal has no price. */
   function luxuryPrice(cost) {
     let sum = 0;
@@ -725,7 +738,7 @@
       <div class="t c-shop">${ico("shop")}Kup u NPC</div>
       ${shopAvail
         ? `<div class="v">${fmt(shop)}</div>
-           <div class="s">${town ? `${esc(townLabel(town))} · ` : ""}${town?.lux ? "ceny kryształów: rynek / crystallize" : `podatek ${TOWN_TAX}%`}</div>${profitLine(shop)}`
+           <div class="s">${town ? `${esc(townLabel(town))} · ` : ""}${town?.lux ? `1 cry = ${esc(luxCryText(town.lux))}` : `podatek ${TOWN_TAX}%`}</div>${profitLine(shop)}`
         : `<div class="v na">nie ma w sklepie</div>`}
       <div class="s">sprzedaż do NPC <b>${sellToNpc}</b></div>
     </div>`;
