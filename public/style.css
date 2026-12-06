@@ -456,3 +456,10 @@ svg.i {
 .editable:hover { filter: brightness(1.25); }
 .price-input.editing { width: 96px; }
 .set-only { margin: 0 0 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); font-size: 13px; }
+.sets-table tbody tr { cursor: pointer; }
+.set-title { margin: 10px 0 16px; }
+.set-icons .icon.lg { width: 40px; height: 40px; }
+.set-page-table tr.off { opacity: .45; }
+.set-page-table td:first-child, .set-page-table th:first-child { width: 28px; }
+.tile .s.missing { color: var(--sell); }
+@media (max-width: 640px) { .set-page-table .item-sub { display: block; } }

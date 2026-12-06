@@ -214,15 +214,29 @@
         <div class="chips" id="set-grade-chips" role="group" aria-label="Grade"></div>
         <div class="chips" id="set-type-chips" role="group" aria-label="Typ zbroi"></div>
       </div>
-      <p class="set-only hidden" id="set-only"></p>
-      <div class="sets-list" id="sets-list"></div>
+      <div class="table-scroll">
+        <table class="grid sets-table" id="sets-table">
+          <thead><tr>
+            <th>Set</th>
+            <th class="num grp-buy" title="Craft każdej części z matsów kupionych przez skup (MAX Buy)"><svg class="i" aria-hidden="true"><use href="#i-buy"/></svg> Skup</th>
+            <th class="num grp-sell" title="Craft każdej części z matsów kupionych od ręki (MIN Sell)"><svg class="i" aria-hidden="true"><use href="#i-sell"/></svg> Kupno</th>
+            <th class="num grp-shop" title="U NPC to, co sprzedaje (także Luxury Shop), reszta craft z matsów z kupna"><svg class="i" aria-hidden="true"><use href="#i-shop"/></svg> NPC + craft</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
       <p class="muted small legend">
-        Trzy drogi zdobycia całego setu: craft każdej części z matsów kupionych przez skup (MAX Buy), craft z matsów z kupna (MIN Sell),
-        albo kupno u NPC tego, co NPC sprzedaje (także Luxury Shop za kryształy), a reszta craft z matsów z kupna — te części są wypisane jako „nie od NPC”.
+        Trzy drogi zdobycia całego setu: craft każdej części z matsów ze skupu (MAX Buy), craft z matsów z kupna (MIN Sell),
+        albo kupno u NPC tego, co NPC sprzedaje (także Luxury Shop za kryształy), a reszta craft z matsów z kupna.
         <span class="missing">*</span> = koszt craftu niepełny (brak cen części składników) ·
         <span class="missing">+n bez ceny</span> = tyle części nie ma ceny tą drogą (nie wliczone). Podświetlona jest najtańsza pełna droga.
-        Sety są rozpoznawane po nazwach części (dane nie mają listy setów) — część, która nie pasuje, odznacz w „Części setu”.
+        Sety są rozpoznawane po nazwach części (dane nie mają listy setów); na stronie setu zaznaczasz, które części liczyć.
       </p>
+    </section>
+    <!-- One set: the three ways, its pieces and shopping lists (#set=<id>) -->
+    <section id="view-set" class="view hidden">
+      <button class="back" data-nav="sets">← Sety</button>
+      <div id="set-detail"></div>
     </section>
     <!-- Prices -->
     <section id="view-prices" class="view hidden">

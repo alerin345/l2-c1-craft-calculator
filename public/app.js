@@ -359,8 +359,8 @@
       show("item");
     } else if (h === "#ceny") show("prices");
     else if (h === "#krysztaly") show("crystals");
-    else if (h === "#sety") { setOnly = null; show("sets"); }
-    else if (/^#set=/.test(h)) { setOnly = decodeURIComponent(h.slice(5)); setView.open[setOnly] = 1; show("sets"); window.scrollTo({ top: 0 }); }
+    else if (h === "#sety") show("sets");
+    else if (/^#set=/.test(h)) { setPageId = decodeURIComponent(h.slice(5)); show("set"); }
     else if (/^#k=[dcbas]$/.test(h)) { crystalPage.grade = h.slice(3); show("crystal"); }
     else {
       if (h === "#duale") Object.assign(catalog, { cat: "dual", sub: "", armor: "" });
@@ -368,17 +368,18 @@
     }
   }
   function updateTabs() {
-    const tab = state.view === "crystal" ? "crystals" : state.view;
+    const tab = state.view === "crystal" ? "crystals" : state.view === "set" ? "sets" : state.view;
     document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.nav === tab));
   }
   function show(view) {
     state.view = view;
-    for (const v of ["catalog", "item", "crystals", "crystal", "sets", "prices"]) $("#view-" + v).classList.toggle("hidden", v !== view);
+    for (const v of ["catalog", "item", "crystals", "crystal", "sets", "set", "prices"]) $("#view-" + v).classList.toggle("hidden", v !== view);
     if (view === "catalog") renderCatalog();
     else if (view === "item") { renderDetail(); window.scrollTo({ top: 0 }); }
     else if (view === "crystals") renderCrystals();
     else if (view === "crystal") { renderCrystalPage(); window.scrollTo({ top: 0 }); }
     else if (view === "sets") renderSets();
+    else if (view === "set") { renderSetPage(); window.scrollTo({ top: 0 }); }
     else renderPrices();
     updateTabs();
   }
@@ -399,6 +400,7 @@
     else if (state.view === "crystals") renderCrystals();
     else if (state.view === "crystal") renderCrystalPage();
     else if (state.view === "sets") renderSets();
+    else if (state.view === "set") renderSetPage();
     else renderPrices();
   }
 
@@ -1002,11 +1004,18 @@
   }
 
   function shoppingTable(recipe, count, memo) {
+    return shoppingTableMulti([{ recipe, mult: count }], memo);
+  }
+  /**
+   * Materials actually bought for crafting `entries` [{recipe, mult (crafts), cols?}] in the columns
+   * `cols` (skup / kupno variants); an entry with its own `cols` counts only in those.
+   */
+  function shoppingTableMulti(entries, memo, cols = COLS) {
     const list = new Map(); // id -> {buy:qty, sell:qty}
     const visit = (ings, mult, col) => {
       for (const ing of ings) {
         if (!includeIngredient(ing.id)) continue;
-        const r = memo.get(col + ":" + ing.id);
+        const r = memo.get(col + ":" + ing.id) || evalItem(ing.id, col, memo);
         const q = ing.qty * mult;
         if (r.decision === "craft") visit(r.recipe.ingredients, q / r.recipe.productQty / (r.recipe.rate / 100), col);
         else {
@@ -1016,30 +1025,31 @@
         }
       }
     };
-    for (const col of COLS) visit(recipe.ingredients, count, col);
+    for (const en of entries) for (const col of cols) if (!en.cols || en.cols.includes(col)) visit(en.recipe.ingredients, en.mult, col);
     const rows = [...list.entries()].sort((a, b) => itemName(a[0]).localeCompare(itemName(b[0])));
-    let tb = 0, ts = 0;
+    const tot = { buy: 0, sell: 0 };
+    const LABEL = { buy: "Wariant skup", sell: "Wariant kupno" };
     const body = rows.map(([id, e]) => {
-      const rb = memo.get("buy:" + id), rs = memo.get("sell:" + id);
-      const cb = e.buy ? rb.unit * e.buy : 0, cs = e.sell ? rs.unit * e.sell : 0;
-      tb += cb; ts += cs;
       // colour = where it is bought: NPC shop, skup or kupno
       const cost = (r, c, col) => (r.decision === "missing" ? '<span class="missing">brak ceny</span>'
         : r.price.source === "shop" ? `<span class="c-shop">${ico("shop")} ${fmt(c)}</span>` : `<span class="c-${col}">${fmt(c)}</span>`);
       const qty = (v) => (v ? fmtQty(Math.ceil(v * 100) / 100) : "—");
       return `<tr>
         <td><div class="tree-name">${iconHtml(state.items[id])}<span>${esc(itemName(id))}</span></div></td>
-        <td class="num sep">${qty(e.buy)}</td><td class="num">${e.buy ? cost(rb, cb, "buy") : "—"}</td>
-        <td class="num sep">${qty(e.sell)}</td><td class="num">${e.sell ? cost(rs, cs, "sell") : "—"}</td>
+        ${cols.map((col) => {
+          const r = memo.get(col + ":" + id), c = e[col] ? r.unit * e[col] : 0;
+          tot[col] += c;
+          return `<td class="num sep">${qty(e[col])}</td><td class="num">${e[col] ? cost(r, c, col) : "—"}</td>`;
+        }).join("")}
       </tr>`;
     }).join("");
     return `<table class="grid">
       <thead>
-        <tr class="grp"><th></th><th colspan="2" class="grp-span sep c-buy">${ico("buy")} Wariant skup</th><th colspan="2" class="grp-span sep c-sell">${ico("sell")} Wariant kupno</th></tr>
-        <tr><th>Materiał</th><th class="num sep">Ilość</th><th class="num">Σ</th><th class="num sep">Ilość</th><th class="num">Σ</th></tr>
+        <tr class="grp"><th></th>${cols.map((col) => `<th colspan="2" class="grp-span sep c-${col}">${ico(col)} ${LABEL[col]}</th>`).join("")}</tr>
+        <tr><th>Materiał</th>${cols.map(() => '<th class="num sep">Ilość</th><th class="num">Σ</th>').join("")}</tr>
       </thead>
-      <tbody>${body}</tbody>
-      <tfoot><tr><td>Razem</td><td class="sep"></td><td class="num c-buy">${fmt(tb)}</td><td class="sep"></td><td class="num c-sell">${fmt(ts)}</td></tr></tfoot>
+      <tbody>${body || `<tr><td colspan="${1 + cols.length * 2}" class="muted">nic do craftu</td></tr>`}</tbody>
+      <tfoot><tr><td>Razem</td>${cols.map((col) => `<td class="sep"></td><td class="num c-${col}">${fmt(tot[col])}</td>`).join("")}</tr></tfoot>
     </table>`;
   }
 
@@ -1208,7 +1218,7 @@
     "shield aspis hoplon tunic robe rag stockings leggings gaiters breastplate mail shirt armor plate leather of the chain").split(" "));
   const SET_ALIAS = { "dark crystalline": "dark crystal" };
   let setCache = null;
-  let setOnly = null; // id of the one set shown after picking it in the global search (#set=<id>)
+  let setPageId = null; // set shown on its own page (#set=<id>)
 
   /** Slot and body type of an armor piece: {slot, type} or null (cloaks, tattoos, non-armor). */
   function armorSlot(it) {
@@ -1277,7 +1287,7 @@
           const dup = seen.has(slotKey) || (x.slot === "legs" && seen.has("full"));
           seen.add(slotKey);
           if (x.slot === "onepiece") seen.add("full");
-          return { it: x.it, slot: x.slot, alt: dup };
+          return { it: x.it, slot: x.slot, alt: dup || x.slot === "shield", why: dup ? "dup" : x.slot === "shield" ? "shield" : "" };
         });
         const id = `${grp.grade}:${grp.key}:${type}`;
         const many = types.length > 1;
@@ -1299,26 +1309,26 @@
    */
   function pieceCost(id, memo) {
     const list = state.byProduct.get(id) || [];
-    const craft = {}, inc = {};
+    const craft = {}, inc = {}, recipe = {};
     for (const col of COLS) {
       let best = null;
       for (const r of list) {
-        const c = craftCost(r, col, memo);
+        const c = { ...craftCost(r, col, memo), recipe: r };
         if (!best || (best.missing && !c.missing) || (!!best.missing === !!c.missing && c.unit < best.unit)) best = c;
       }
       craft[col] = best ? best.unit : null;
       inc[col] = !!best?.missing;
+      recipe[col] = best?.recipe || null;
     }
     const shop = inShop(id) ? shopPrice(id) : null;
     const npc = shop != null ? { v: shop, src: "shop", inc: false }
       : craft.sell != null ? { v: craft.sell, src: "craft", inc: inc.sell } : { v: null, src: null, inc: false };
-    return { buy: craft.buy, sell: craft.sell, shop, inc, npc, town: shop != null ? chosenTown(id) : null };
+    return { buy: craft.buy, sell: craft.sell, shop, inc, npc, recipe, town: shop != null ? chosenTown(id) : null };
   }
 
   const SET_WAYS = ["buy", "sell", "npc"];
-  function setRows() {
-    const memo = new Map();
-    return armorSets().map((set) => {
+  function setRows(memo = new Map(), sets = armorSets()) {
+    return sets.map((set) => {
       const pieces = set.pieces.map((p) => ({ ...p, on: pieceOn(set, p), cost: pieceCost(p.it.id, memo) }));
       const on = pieces.filter((p) => p.on);
       const total = {};
@@ -1339,6 +1349,15 @@
     });
   }
 
+  const SET_WAY_LABEL = { buy: "Craft · matsy ze skupu", sell: "Craft · matsy z kupna", npc: "NPC, reszta craft (kupno)" };
+  const SET_WAY_KIND = { buy: "buy", sell: "sell", npc: "shop" };
+  const plural = (n, one, few, many) => (n === 1 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? few : many);
+  // *  = some piece's craft lacks ingredient prices (understated); +n = n pieces with no price this way
+  const setMarks = (x) => (x.inc ? '<span class="missing" title="koszt craftu części bez pełnych cen składników">*</span>' : "") +
+    (x.miss ? ` <span class="missing" title="${x.miss} ${plural(x.miss, "część", "części", "części")} bez ceny tą drogą — nie wliczone">+${x.miss} bez ceny</span>` : "");
+  const setHref = (set) => "#set=" + encodeURIComponent(set.id);
+
+  /** The list of sets to pick from (#sety). */
   function renderSets() {
     const all = setRows();
     const q = norm(setView.q || "");
@@ -1349,12 +1368,7 @@
     const byGrade = byQ.filter((r) => !setView.grade || r.set.grade === setView.grade);
     $("#set-type-chips").innerHTML = chip("stype", "", "Każdy typ", null, !setView.type) +
       Object.keys(SET_TYPE).map((t) => chip("stype", t, SET_TYPE[t], byGrade.filter((r) => r.set.type === t).length, setView.type === t)).join("");
-    let rows = byGrade.filter((r) => !setView.type || r.set.type === setView.type);
-    const only = setOnly && all.find((r) => r.set.id === setOnly);
-    if (only) rows = [only];
-    $("#set-only").innerHTML = only
-      ? `Pokazany jeden set z wyszukiwarki · <a href="#sety">pokaż wszystkie sety</a>` : "";
-    $("#set-only").classList.toggle("hidden", !only);
+    const rows = byGrade.filter((r) => !setView.type || r.set.type === setView.type);
     const gi = (g) => GRADES.indexOf(g);
     const bestKey = (r) => (r.best ? r.total[r.best].sum : Infinity);
     rows.sort(setView.sort === "mix" ? (a, b) => bestKey(a) - bestKey(b) || a.set.name.localeCompare(b.set.name)
@@ -1362,60 +1376,121 @@
       : (a, b) => gi(a.set.grade) - gi(b.set.grade) || a.set.name.localeCompare(b.set.name));
     $("#set-sort").value = setView.sort;
     if (document.activeElement !== $("#set-search")) $("#set-search").value = setView.q || "";
-    const plural = (n, one, few, many) => (n === 1 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? few : many);
-    $("#sets-meta").textContent = `${rows.length} ${plural(rows.length, "set", "sety", "setów")} · koszt całego setu z wybranych części`;
+    $("#sets-meta").textContent = `${rows.length} ${plural(rows.length, "set", "sety", "setów")} · kliknij set, żeby zobaczyć szczegóły`;
 
-    // *  = some piece's craft lacks ingredient prices (understated); +n = n pieces with no price this way
-    const marks = (x) => (x.inc ? '<span class="missing" title="koszt craftu części bez pełnych cen składników">*</span>' : "") +
-      (x.miss ? ` <span class="missing" title="${x.miss} ${x.miss === 1 ? "część" : "części"} bez ceny tą drogą — nie wliczone">+${x.miss} bez ceny</span>` : "");
-    $("#sets-list").innerHTML = rows.map((r) => {
-      const t = r.total, best = r.best;
-      const line = (k, label, kind, sub = "") => `<div class="set-way ${best === k ? "best" : ""}">
-          <span class="c-${kind}">${ico(kind)} ${label}${sub}</span>
-          <span class="num">${t[k].miss === r.on ? '<span class="p na">—</span>'
-            : priceTag(kind, t[k].sum, best === k) + marks(t[k])}</span></div>`;
-      const craftedIn = r.notNpc.filter((p) => p.cost.npc.src === "craft");
-      const npcNote = r.notNpc.length
-        ? `<div class="set-note">nie od NPC${craftedIn.length ? " (craft, matsy z kupna)" : ""}: ${r.notNpc.map((p) =>
-            `<b>${esc(p.it.name)}</b>${p.cost.npc.src ? "" : " — brak ceny"}`).join(", ")}</div>`
-        : `<div class="set-note ok">wszystkie części od NPC</div>`;
-      const open = !!setView.open[r.set.id];
-      return `<div class="card set-card">
-        <div class="set-head">
-          <div class="set-icons">${r.pieces.filter((p) => p.on).map((p) => iconHtml(p.it)).join("")}</div>
+    $("#sets-table tbody").innerHTML = rows.map((r) => {
+      const cell = (k) => {
+        const t = r.total[k];
+        return `<td class="num">${t.miss === r.on ? '<span class="p na">—</span>'
+          : priceTag(SET_WAY_KIND[k], t.sum, r.best === k) + setMarks(t)}</td>`;
+      };
+      return `<tr data-go="${setHref(r.set)}" tabindex="0">
+        <td><div class="item-cell">${iconHtml(r.pieces.find((p) => p.on)?.it || r.pieces[0].it)}
           <div><div class="item-name">${esc(r.set.name)} ${gradeHtml(r.set.grade)}</div>
-          <div class="item-sub">${SET_TYPE[r.set.type] || ""} · ${r.on} ${r.on === 1 ? "część" : "części"}</div></div>
-        </div>
-        ${line("buy", "Craft · matsy ze skupu", "buy")}
-        ${line("sell", "Craft · matsy z kupna", "sell")}
-        ${line("npc", "NPC, reszta craft (kupno)", "shop")}
-        ${npcNote}
-        <details class="set-parts" data-set-open="${esc(r.set.id)}" ${open ? "open" : ""}>
-          <summary>Części setu</summary>
-          <table class="grid set-table"><thead><tr><th></th><th>Część</th><th class="num">NPC / craft</th></tr></thead><tbody>
-          ${r.pieces.map((p) => {
-            const c = p.cost, rec = bestRecipe(p.it.id);
-            const name = rec ? `<a href="#r=${rec.id}">${esc(p.it.name)}</a>` : esc(p.it.name);
-            const ways = [["buy", "skup"], ["sell", "kupno"], ["shop", "NPC"]].filter(([k]) => c[k] != null)
-              .map(([k, l]) => `<span class="c-${k}">${l} ${fmt(c[k])}${c.inc[k] ? "*" : ""}</span>`).join(" · ");
-            const npcCell = c.npc.src === "shop"
-              ? priceTag("shop", c.npc.v, true, "", 0, false) + (c.town ? `<div class="town">${esc(c.town.town)}</div>` : "")
-              : c.npc.src === "craft"
-                ? priceTag("sell", c.npc.v, true, c.npc.inc ? '<span class="missing">*</span>' : "", 0, false) + `<div class="tag-not-npc">nie od NPC · craft</div>`
-                : `<input class="price-input" type="number" min="0" inputmode="numeric" placeholder="cena" data-both="${esc(p.it.id)}" aria-label="Cena ${esc(p.it.name)}"><div class="tag-not-npc">nie od NPC</div>`;
-            return `<tr class="${p.on ? "" : "off"}">
-              <td><input type="checkbox" data-set-piece="${esc(r.set.id)}|${esc(p.it.id)}" ${p.on ? "checked" : ""} aria-label="Licz ${esc(p.it.name)}"></td>
-              <td><div class="item-cell">${iconHtml(p.it)}<div><div class="item-name">${name}</div>
-                <div class="item-sub">${SLOT_NAME[p.slot]}${rec ? "" : " · bez receptury"}</div>
-                <div class="item-sub piece-ways">${ways || "brak cen"}</div></div></div></td>
-              <td class="num">${npcCell}</td>
-            </tr>`;
-          }).join("")}
-          </tbody></table>
-        </details>
-      </div>`;
-    }).join("") || `<p class="muted">Brak setów dla wybranych filtrów.</p>`;
+          <div class="item-sub">${SET_TYPE[r.set.type] || ""} · ${r.on} ${plural(r.on, "część", "części", "części")}${r.notNpc.length && r.notNpc.length < r.on ? ` · ${r.notNpc.length} nie od NPC` : r.notNpc.length ? "" : " · wszystko od NPC"}</div></div>
+        </div></td>
+        ${cell("buy")}${cell("sell")}${cell("npc")}
+      </tr>`;
+    }).join("") || `<tr><td colspan="4" class="empty-row">Brak setów dla wybranych filtrów.</td></tr>`;
     save(LS_SETS, setView);
+    updateTabs();
+  }
+
+  /** One set's page (#set=<id>): the three ways as tiles, pieces with toggles, shopping lists. */
+  function renderSetPage() {
+    const box = $("#set-detail");
+    const set = armorSets().find((x) => x.id === setPageId);
+    if (!set) { box.innerHTML = `<p class="muted">Nie ma takiego setu. <a href="#sety">Lista setów</a></p>`; return; }
+    const memo = new Map();
+    const [r] = setRows(memo, [set]);
+    const t = r.total, best = r.best;
+    const on = r.pieces.filter((p) => p.on);
+
+    const tile = (k) => {
+      const kind = SET_WAY_KIND[k], x = t[k];
+      let sub = "";
+      if (k === "npc") {
+        const fromNpc = on.filter((p) => p.cost.npc.src === "shop").length;
+        sub = `<div class="s">od NPC <b>${fromNpc}</b> z ${on.length}${r.notNpc.length ? ` · reszta craft z matsów z kupna` : ""}</div>`;
+      } else {
+        sub = `<div class="s">matsy ${k === "buy" ? "przez skup (MAX Buy)" : "od ręki (MIN Sell)"} · craft każdej części</div>`;
+      }
+      return `<div class="tile ${kind} ${best === k ? "best" : ""}">${best === k ? `<span class="badge ${kind}">najtaniej</span>` : ""}
+        <div class="t c-${kind}">${ico(kind)}${SET_WAY_LABEL[k]}</div>
+        <div class="v">${x.miss === on.length ? "—" : fmt(x.sum)}${x.inc ? '<span class="missing">*</span>' : ""}</div>
+        ${sub}${x.miss ? `<div class="s missing">${x.miss} ${plural(x.miss, "część", "części", "części")} bez ceny — nie wliczone</div>` : ""}
+      </div>`;
+    };
+    const bars = SET_WAYS.filter((k) => t[k].miss < on.length);
+    const top = Math.max(1, ...bars.map((k) => t[k].sum));
+    const scale = bars.length >= 2 ? `<div class="scale">
+      <div class="muted small">Porównanie na jednej skali</div>
+      ${bars.map((k) => `<div class="bar-row ${best === k ? "best" : ""}">
+        <span class="c-${SET_WAY_KIND[k]}">${ico(SET_WAY_KIND[k])} ${k === "npc" ? "NPC + craft" : `Craft · ${k === "buy" ? "skup" : "kupno"}`}</span>
+        <div class="track"><div class="fill ${SET_WAY_KIND[k]}" style="width:${(t[k].sum / top * 100).toFixed(1)}%"></div></div>
+        <span class="num">${best === k ? `<b>${fmt(t[k].sum)}</b>` : fmt(t[k].sum)}${t[k].inc || t[k].miss ? '<span class="missing">*</span>' : ""}</span>
+      </div>`).join("")}</div>` : "";
+
+    const WHY = { shield: "tarcza — osobny bonus, nie jest częścią setu", dup: "drugi item na to samo miejsce" };
+    const pieceRows = r.pieces.map((p) => {
+      const c = p.cost, rec = bestRecipe(p.it.id);
+      const name = rec ? `<a href="#r=${rec.id}">${esc(p.it.name)}</a>` : esc(p.it.name);
+      const val = (k) => (c[k] == null ? '<span class="p na">—</span>'
+        : priceTag(k, c[k], p.on && ((k === "shop" && c.npc.src === "shop") || (k === "sell" && c.npc.src === "craft")), c.inc[k] ? '<span class="missing">*</span>' : "", 0, false));
+      const npcWay = c.npc.src === "shop" ? `<span class="c-shop">NPC${c.town ? ` · ${esc(c.town.town)}` : ""}</span>`
+        : c.npc.src === "craft" ? '<span class="tag-not-npc">nie od NPC · craft (kupno)</span>' : '<span class="tag-not-npc">nie od NPC · brak ceny</span>';
+      return `<tr class="${p.on ? "" : "off"}">
+        <td><input type="checkbox" data-set-piece="${esc(set.id)}|${esc(p.it.id)}" ${p.on ? "checked" : ""} aria-label="Licz ${esc(p.it.name)}"></td>
+        <td><div class="item-cell">${iconHtml(p.it)}<div><div class="item-name">${name}</div>
+          <div class="item-sub">${SLOT_NAME[p.slot]}${p.alt && p.why ? ` · ${WHY[p.why]}` : ""}${rec ? "" : " · bez receptury"}</div>
+          <div class="item-sub">${npcWay}</div></div></div></td>
+        <td class="num">${val("buy")}</td><td class="num">${val("sell")}</td><td class="num">${val("shop")}</td>
+      </tr>`;
+    }).join("");
+
+    const crafted = (col, onlyNotNpc) => on.filter((p) => p.cost.recipe[col] && (!onlyNotNpc || p.cost.npc.src === "craft"))
+      .map((p) => ({ recipe: p.cost.recipe[col], mult: 1 / p.cost.recipe[col].productQty / (p.cost.recipe[col].rate / 100), cols: [col] }));
+    const npcBought = on.filter((p) => p.cost.npc.src === "shop");
+
+    box.innerHTML = `
+      <div class="detail-head">
+        <div class="set-icons">${on.map((p) => iconHtml(p.it, "lg")).join("")}</div>
+      </div>
+      <div class="dh-main set-title">
+        <h1 class="h1">Set ${esc(set.name)} ${gradeHtml(set.grade)}</h1>
+        <div class="info muted">${SET_TYPE[set.type] || ""} · liczone ${on.length} z ${r.pieces.length} ${plural(r.pieces.length, "części", "części", "części")} · zaznacz części, które dają bonus setu</div>
+      </div>
+      <div class="tiles">${tile("buy")}${tile("sell")}${tile("npc")}</div>
+      ${scale}
+      ${r.notNpc.length ? `<p class="set-note">Nie od NPC: ${r.notNpc.map((p) => `<b>${esc(p.it.name)}</b>${p.cost.npc.src ? "" : " (brak ceny)"}`).join(", ")}</p>`
+        : `<p class="set-note ok">Wszystkie części od NPC.</p>`}
+
+      <div class="section-title"><h2>Części setu</h2>
+        <span class="muted small">cena 1 szt. · podświetlona = użyta w wariancie NPC · <span class="missing">*</span> craft bez pełnych cen składników</span></div>
+      <div class="table-scroll">
+        <table class="grid set-page-table">
+          <thead><tr><th></th><th>Część</th>
+            <th class="num grp-buy">${ico("buy")} Craft skup</th><th class="num grp-sell">${ico("sell")} Craft kupno</th><th class="num grp-shop">${ico("shop")} NPC</th></tr></thead>
+          <tbody>${pieceRows}</tbody>
+          <tfoot><tr><td></td><td>Razem (${on.length})</td>
+            <td class="num c-buy">${fmt(t.buy.sum)}${setMarks(t.buy)}</td><td class="num c-sell">${fmt(t.sell.sum)}${setMarks(t.sell)}</td>
+            <td class="num c-shop" title="NPC + craft reszty (podświetlone ceny)">${fmt(t.npc.sum)}${setMarks(t.npc)}</td></tr></tfoot>
+        </table>
+      </div>
+
+      <details class="section" open>
+        <summary><h2>Lista zakupów — craft całego setu</h2><span class="muted small">matsy na wszystkie zaznaczone części (z szansą craftu)</span></summary>
+        <div class="table-scroll">${shoppingTableMulti([...crafted("buy"), ...crafted("sell")], memo)}</div>
+      </details>
+
+      <details class="section" open>
+        <summary><h2>Lista zakupów — NPC + craft reszty</h2><span class="muted small">części od NPC, reszta z matsów z kupna</span></summary>
+        ${npcBought.length ? `<div class="table-scroll"><table class="grid"><thead><tr><th>Od NPC</th><th>Gdzie</th><th class="num">Cena</th></tr></thead><tbody>
+          ${npcBought.map((p) => `<tr><td><div class="tree-name">${iconHtml(p.it)}<span>${esc(p.it.name)}</span></div></td>
+            <td>${p.cost.town ? esc(townLabel(p.cost.town)) : ""}</td><td class="num c-shop">${fmt(p.cost.shop)}</td></tr>`).join("")}
+          </tbody></table></div>` : ""}
+        ${crafted("sell", true).length ? `<div class="table-scroll">${shoppingTableMulti(crafted("sell", true), memo, ["sell"])}</div>` : ""}
+      </details>`;
     updateTabs();
   }
 
@@ -1600,6 +1675,7 @@
     document.addEventListener("keydown", (e) => {
       if (e.key === "/" && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); search.focus(); }
       if (e.key === "Enter" && document.activeElement.matches?.("tr[data-open]")) openRecipe(document.activeElement.dataset.open);
+      if (e.key === "Enter" && document.activeElement.matches?.("tr[data-go]")) location.hash = document.activeElement.dataset.go;
     });
 
     document.addEventListener("click", (e) => {
@@ -1638,9 +1714,9 @@
       const cg = t.closest("[data-cgrade]");
       if (cg) { cryView.grade = cg.dataset.cgrade; renderCrystals(); return; }
       const sg = t.closest("[data-sgrade]");
-      if (sg) { setView.grade = sg.dataset.sgrade; if (setOnly) { setOnly = null; history.replaceState(null, "", "#sety"); } renderSets(); return; }
+      if (sg) { setView.grade = sg.dataset.sgrade; renderSets(); return; }
       const st = t.closest("[data-stype]");
-      if (st) { setView.type = st.dataset.stype; if (setOnly) { setOnly = null; history.replaceState(null, "", "#sety"); } renderSets(); return; }
+      if (st) { setView.type = st.dataset.stype; renderSets(); return; }
       const cs = t.closest("[data-csrc]");
       if (cs) { cryView.src = cs.dataset.csrc; renderCrystals(); return; }
       const src = t.closest("[data-src]");
@@ -1722,8 +1798,6 @@
     // missing-panel open/close is remembered
     document.addEventListener("toggle", (e) => {
       if (e.target.classList?.contains("missing-box")) { catalog.missingOpen = e.target.open; save(LS_CATALOG, catalog); }
-      const so = e.target.dataset?.setOpen;
-      if (so) { if (e.target.open) setView.open[so] = 1; else delete setView.open[so]; save(LS_SETS, setView); }
     }, true);
 
     // Enter in a price field commits it; Escape leaves an edited price as it was
@@ -1777,7 +1851,8 @@
           const o = Object.assign({}, setView.off[sid]);
           if (t.checked === !p.alt) delete o[pid]; else o[pid] = !t.checked;
           if (Object.keys(o).length) setView.off[sid] = o; else delete setView.off[sid];
-          renderSets();
+          save(LS_SETS, setView);
+          rerender();
         }
       } else if (t.id === "set-sort") {
         setView.sort = t.value; renderSets();
@@ -1798,11 +1873,7 @@
       qTimer = setTimeout(() => { catalog.q = e.target.value; renderCatalog(); }, 120);
     });
     $("#price-search").addEventListener("input", renderPrices);
-    $("#set-search").addEventListener("input", (e) => {
-      setView.q = e.target.value;
-      if (setOnly) { setOnly = null; history.replaceState(null, "", "#sety"); }
-      renderSets();
-    });
+    $("#set-search").addEventListener("input", (e) => { setView.q = e.target.value; renderSets(); });
     let cqTimer;
     $("#cry-search").addEventListener("input", (e) => {
       clearTimeout(cqTimer);
