@@ -29,6 +29,7 @@
     shopTowns: {},        // id -> [town] where an NPC shop sells it (duals.json)
     selected: null,       // recipe id
     collapsed: new Set(),
+    setInfo: { byPiece: {} }, // data/sets.json: armor set bonuses, by piece id
   };
   const catalog = Object.assign(
     { cat: "", grade: "", armor: "", sub: "", src: "", sort: "grade", sortDual: "cry", q: "", onlyMarket: false, onlyComplete: false, missingOpen: true },
@@ -39,7 +40,64 @@
   function load(key, def) {
     try { const v = JSON.parse(localStorage.getItem(key)); return v ?? def; } catch { return def; }
   }
-  function save(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* ignore */ } }
+  function save(key, v) {
+    try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* ignore */ }
+    if (key === LS_PRICES) syncPricesUrl();
+  }
+
+  // ---------- prices in the URL (?ceny=...) ----------
+  // Your own prices also go into the address, so a link shows someone else the same calculation:
+  // ?ceny=2944:1500,2938:1200/1350 — "id:price" (both columns) or "id:skup/kupno" (one side may be
+  // empty). Links without it work as before; opening one with it adds those prices to yours.
+  const URL_PRICES = "ceny";
+  function encodePrices(overrides) {
+    const parts = [];
+    for (const [id, o] of Object.entries(overrides)) {
+      if (!/^\d+$/.test(id)) continue;
+      const b = typeof o.buy === "number" ? o.buy : null, sl = typeof o.sell === "number" ? o.sell : null;
+      if (b == null && sl == null) continue;
+      parts.push(b === sl ? `${id}:${b}` : `${id}:${b ?? ""}/${sl ?? ""}`);
+    }
+    return parts.join(",");
+  }
+  function decodePrices(str) {
+    const out = {};
+    for (const part of (str || "").split(",")) {
+      const m = /^(\d+):(\d*)(?:\/(\d*))?$/.exec(part.trim());
+      if (!m) continue;
+      const [, id, a, b] = m;
+      const o = {};
+      if (b === undefined) { if (a !== "") o.buy = o.sell = Number(a); }
+      else { if (a !== "") o.buy = Number(a); if (b !== "") o.sell = Number(b); }
+      if (Object.keys(o).length) out[id] = o;
+    }
+    return out;
+  }
+  function syncPricesUrl() {
+    const params = new URLSearchParams(location.search);
+    const enc = encodePrices(state.overrides);
+    if (enc) params.set(URL_PRICES, enc); else params.delete(URL_PRICES);
+    const qs = params.toString().replace(/%3A/gi, ":").replace(/%2C/gi, ",").replace(/%2F/gi, "/");
+    const url = location.pathname + (qs ? "?" + qs : "") + location.hash;
+    if (url !== location.pathname + location.search + location.hash) history.replaceState(null, "", url);
+  }
+  /** Prices from a shared link join the browser's own (the link wins); returns how many were taken. */
+  function applyUrlPrices() {
+    const got = decodePrices(new URLSearchParams(location.search).get(URL_PRICES));
+    let n = 0;
+    for (const [id, o] of Object.entries(got)) {
+      const cur = state.overrides[id] || {};
+      if (cur.buy === o.buy && cur.sell === o.sell) continue;
+      state.overrides[id] = Object.assign({}, cur, o);
+      n++;
+    }
+    return n;
+  }
+  async function copyLink() {
+    syncPricesUrl();
+    try { await navigator.clipboard.writeText(location.href); toast("Skopiowano link z Twoimi cenami"); }
+    catch { prompt("Skopiuj link:", location.href); }
+  }
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const norm = (s) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
@@ -801,6 +859,7 @@
     const cryCard = crystalCard(prod, cost);
 
     box.innerHTML = `
+      <button class="btn ghost share-btn" data-copy-link title="Link z tą stroną i Twoimi cenami (?ceny=…)">🔗 Kopiuj link z cenami</button>
       <div class="detail-head">
         ${iconHtml(prod, "lg")}
         <div class="dh-main">
@@ -1299,7 +1358,9 @@
   }
   const pieceOn = (set, p) => {
     const o = setView.off[set.id]?.[p.it.id];
-    return o == null ? !p.alt : !o;
+    if (o != null) return !o;
+    const info = setInfo(set); // known set: exactly the pieces that give the bonus
+    return info?.pieces ? info.pieces.includes(p.it.id) : !p.alt;
   };
 
   /**
@@ -1396,6 +1457,30 @@
     updateTabs();
   }
 
+  /** lineage2wiki C1 page of an item, e.g. https://lineage2wiki.org/c1/item/439/karmian-tunic/ */
+  const wikiUrl = (it) => `https://lineage2wiki.org/c1/item/${it.id}/${it.name.toLowerCase().replace(/[^a-z0-9 -]/g, "").trim().replace(/\s+/g, "-")}/`;
+  /** Data of a set from data/sets.json, matched by the id of any of its pieces: {name, pieces, bonus, shield?}. */
+  function setInfo(set) {
+    for (const p of set.pieces) { const i = state.setInfo.byPiece[p.it.id]; if (i) return i; }
+    return null;
+  }
+  function setBonusHtml(set, r) {
+    const info = setInfo(set);
+    if (info) {
+      return `<div class="card set-bonus">
+        <h3>Bonus setu${info.name ? ` · ${esc(info.name)}` : ""}</h3>
+        <div class="bonus">${(info.bonus || []).map((b) => `<div>${esc(b)}</div>`).join("")}</div>
+        ${info.shield ? `<div class="muted small">z tarczą: ${esc(info.shield)}</div>` : ""}
+        <div class="muted small">wymagane: ${(info.pieces || []).map((id) => esc(itemName(id))).join(", ")}</div>
+      </div>`;
+    }
+    return `<div class="card set-bonus">
+      <h3>Bonus setu</h3>
+      <div class="muted small">Brak opisu bonusu w danych kalkulatora. Bonus i wymagane części sprawdzisz na lineage2wiki:
+        ${r.pieces.filter((p) => !p.alt).map((p) => `<a href="${esc(wikiUrl(p.it))}" target="_blank" rel="noopener">${esc(p.it.name)}</a>`).join(" · ")}</div>
+    </div>`;
+  }
+
   /** One set's page (#set=<id>): the three ways as tiles, pieces with toggles, shopping lists. */
   function renderSetPage() {
     const box = $("#set-detail");
@@ -1453,6 +1538,7 @@
     const npcBought = on.filter((p) => p.cost.npc.src === "shop");
 
     box.innerHTML = `
+      <button class="btn ghost share-btn" data-copy-link title="Link z tym setem i Twoimi cenami (?ceny=…)">🔗 Kopiuj link z cenami</button>
       <div class="detail-head">
         <div class="set-icons">${on.map((p) => iconHtml(p.it, "lg")).join("")}</div>
       </div>
@@ -1460,6 +1546,7 @@
         <h1 class="h1">Set ${esc(set.name)} ${gradeHtml(set.grade)}</h1>
         <div class="info muted">${SET_TYPE[set.type] || ""} · liczone ${on.length} z ${r.pieces.length} ${plural(r.pieces.length, "części", "części", "części")} · zaznacz części, które dają bonus setu</div>
       </div>
+      ${setBonusHtml(set, r)}
       <div class="tiles">${tile("buy")}${tile("sell")}${tile("npc")}</div>
       ${scale}
       ${r.notNpc.length ? `<p class="set-note">Nie od NPC: ${r.notNpc.map((p) => `<b>${esc(p.it.name)}</b>${p.cost.npc.src ? "" : " (brak ceny)"}`).join(", ")}</p>`
@@ -1686,6 +1773,7 @@
         renderCatalog();
         return;
       }
+      if (t.closest("[data-copy-link]")) { e.preventDefault(); copyLink(); return; }
       const ed = t.closest("[data-edit]");
       if (ed) {
         // swap the shown price for an input with the current value; change saves it, blur/Escape cancels
@@ -1849,7 +1937,8 @@
         const set = armorSets().find((x) => x.id === sid), p = set?.pieces.find((x) => x.it.id === pid);
         if (p) {
           const o = Object.assign({}, setView.off[sid]);
-          if (t.checked === !p.alt) delete o[pid]; else o[pid] = !t.checked;
+          const info = setInfo(set), def = info?.pieces ? info.pieces.includes(pid) : !p.alt;
+          if (t.checked === def) delete o[pid]; else o[pid] = !t.checked;
           if (Object.keys(o).length) setView.off[sid] = o; else delete setView.off[sid];
           save(LS_SETS, setView);
           rerender();
@@ -1953,14 +2042,16 @@
 
   // ---------- init ----------
   async function init() {
-    const [data, prices, duals, crystals, shops, luxury] = await Promise.all([
+    const [data, prices, duals, crystals, shops, luxury, sets] = await Promise.all([
       fetch("data/recipes.json").then((r) => r.json()),
       loadMarket(),
       fetch("data/duals.json").then((r) => r.json()).catch(() => null),
       fetch("data/crystals.json").then((r) => r.json()).catch(() => null),
       fetch("data/shops.json").then((r) => r.json()).catch(() => null), // materials sold by NPCs (gemstones…)
       fetch("data/luxury.json").then((r) => r.json()).catch(() => null), // Luxury Shop: items for crystals
+      fetch("data/sets.json").then((r) => r.json()).catch(() => null), // armor set bonuses (optional)
     ]);
+    for (const info of sets?.sets || []) for (const id of [...(info.pieces || []), ...(info.optional || [])]) state.setInfo.byPiece[id] = info;
     if (shops) Object.assign(state.shopTowns, shops.shops);
     state.items = data.items;
     state.recipes = data.recipes;
@@ -2013,10 +2104,14 @@
       ? `Ceny z <a href="https://l2legacy-tools.pages.dev/#market" target="_blank" rel="noopener">l2legacy-tools.pages.dev</a>, aktualizacja ${esc(prices.updated)} (serwer sprawdza co 10 min, pobiera tylko po zmianie).`
       : `Tabela „Server: ${esc(prices.server)}”, aktualizacja ${esc(prices.updated)} (kopia lokalna — l2legacy-tools niedostępne).`)
       + ` Sklep NPC = standardowa cena itemu z lineage2wiki.org. Luxury Shop (Giran) = cena w kryształach`
-      + ` × najtańszy kryształ (kupno na rynku albo crystallize).`;
+      + ` × standardowa cena kryształu z NPC (C: Crimson Sword*Crimson Sword → crystallize).`
+      + ` Twoje ceny zapisują się też w adresie strony (?ceny=…), więc link pokazuje innym Twoje wyliczenia.`;
 
+    const fromUrl = applyUrlPrices();
+    save(LS_PRICES, state.overrides); // also writes your own prices into the address
     bind();
     route();
+    if (fromUrl) toast(`Wczytano ${fromUrl} ${fromUrl === 1 ? "cenę" : fromUrl < 5 ? "ceny" : "cen"} z linku`);
   }
 
   init().catch((e) => {

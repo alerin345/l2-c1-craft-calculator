@@ -463,3 +463,8 @@ svg.i {
 .set-page-table td:first-child, .set-page-table th:first-child { width: 28px; }
 .tile .s.missing { color: var(--sell); }
 @media (max-width: 640px) { .set-page-table .item-sub { display: block; } }
+.share-btn { float: right; margin: -4px 0 8px 8px; font-size: 13px; }
+.set-bonus { margin-bottom: 12px; }
+.set-bonus h3 { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--gold); }
+.set-bonus .bonus div { padding: 2px 0; }
+.set-bonus a { color: var(--shop); }
