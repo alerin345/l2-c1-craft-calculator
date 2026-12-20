@@ -226,6 +226,12 @@ table.catalog tbody tr:focus-visible { outline-offset: -2px; }
 .bad-v .v-title { color: var(--bad); }
 .warn-v { border-color: rgba(229, 164, 108, .45); background: rgba(229, 164, 108, .07); }
 .warn-v .v-title { color: var(--sell); }
+.est-v { border-color: var(--line); background: var(--panel); border-left: 3px solid var(--gold); }
+.est-v .v-title, .est { color: var(--gold); }
+.est { margin-right: 3px; cursor: help; }
+.est-v .missing-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); }
+.price-input.est-in { border: 1px dashed rgba(217, 181, 107, .55) !important; }
+.price-input.est-in::placeholder { color: var(--gold); opacity: 1; }
 .neutral-v { border-color: var(--line); background: var(--panel); }
 
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
