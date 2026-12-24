@@ -1718,19 +1718,44 @@
   }
 
   // ---------- crystal page + purchase planner ----------
-  const crystalPage = Object.assign({ grade: "d", target: 1000, off: {}, excluded: [] }, load(LS_PLAN, {}));
+  // by default the plan only uses NPC shops and Blacksmith duals; `v` marks a source choice saved with that default
+  const crystalPage = Object.assign({ grade: "d", target: 1000, excluded: [] }, load(LS_PLAN, {}));
+  if (crystalPage.v !== 2) Object.assign(crystalPage, { v: 2, off: { craft: true, market: true, crystal: true } });
   const PLAN_SRC = { shop: "Sklep NPC", dual: "Dual", craft: "Craft", market: "Item z rynku", crystal: "Kryształ z rynku" };
   const PLAN_MAX = 200000;
 
   /** Cheapest complete way to one crystal of grade `g` after crystallizing. */
   const bestCrystalRow = (g) => crystalRows().find((r) => !r.missing && r.it.grade === g) || null;
 
+  /**
+   * The row with its cheapest source among those switched on in the planner, or null. A row only has the
+   * cheapest source overall, so with e.g. crafts off an item can still be bought from an NPC for more.
+   */
+  function planRow(r) {
+    if (!r.missing && !crystalPage.off[r.src]) return r;
+    const id = r.it.id, alts = [];
+    if (!crystalPage.off.shop && state.opts.useShop && inShop(id) && shopPrice(id) != null) {
+      alts.push({ src: "shop", unit: shopPrice(id), town: townLabel(chosenTown(id) || { town: "" }) });
+    }
+    const market = marketPrice(id, "sell") ?? marketPrice(id, "buy");
+    if (!crystalPage.off.market && market != null) alts.push({ src: "market", unit: market, town: null });
+    const rec = bestRecipe(id), recSrc = rec?.kind === "dual" ? "dual" : "craft";
+    if (rec && !crystalPage.off[recSrc]) {
+      const c = craftCost(rec, "sell", new Map());
+      if (!c.missing && !c.est) alts.push({ src: recSrc, unit: c.unit, town: null, recipe: rec });
+    }
+    if (!alts.length) return null;
+    const best = alts.reduce((a, b) => (b.unit < a.unit ? b : a));
+    return { ...r, ...best, missing: 0, est: 0, perCry: best.unit / r.cry.qty };
+  }
+
   /** Everything that can be bought to get crystals of grade `g`: {key, row?, qty (crystals per unit), cost}. */
   function planOptions(g) {
     const cid = CRYSTAL_ID[g];
     const ex = new Set(crystalPage.excluded);
     const opts = crystalRows()
-      .filter((r) => !r.missing && r.it.grade === g && !crystalPage.off[r.src] && !ex.has(r.it.id))
+      .filter((r) => r.it.grade === g && !ex.has(r.it.id))
+      .map(planRow).filter(Boolean)
       .map((r) => ({ key: r.it.id, row: r, qty: r.cry.qty, cost: r.unit }));
     const m = priceFor(cid, "sell").value;
     if (m != null && !crystalPage.off.crystal && !ex.has(cid)) opts.push({ key: cid, crystal: true, qty: 1, cost: m });
@@ -1828,7 +1853,7 @@
     const excluded = crystalPage.excluded.filter((id) => state.items[id]);
     const exHtml = excluded.length ? `<p class="muted small plan-ex">Wykluczone: ${excluded.map((id) =>
       `<button class="pill-btn" data-plan-inc="${id}" title="Przywróć do planu">${esc(itemName(id))} ✕</button>`).join(" ")}</p>` : "";
-    if (!opts.length) { out.innerHTML = `<p class="muted">Brak źródeł kryształów dla wybranych filtrów.</p>${exHtml}`; return; }
+    if (!opts.length) { out.innerHTML = `<p class="muted">Brak kryształów z zaznaczonych źródeł — zaznacz więcej źródeł powyżej.</p>${exHtml}`; return; }
     const res = solvePlan(opts, n);
     const surplus = res.got - n;
     const sell = priceFor(cid, "sell").value;
