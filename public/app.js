@@ -463,6 +463,13 @@
   const collectEstimated = (recipe, col, memo, out) => collectMissing(recipe, col, memo, out, new Set(), true);
 
   // ---------- routing ----------
+  let toTop = false; // set when a click or the search opens a page; Back and Forward keep their place
+  /** Open a page at its top. Also when it is already open: the hash then stays and fires no event. */
+  function go(hash) {
+    toTop = true;
+    if (location.hash === hash) route();
+    else location.hash = hash;
+  }
   function route() {
     const h = location.hash;
     const m = h.match(/r=(\d+)/);
@@ -478,6 +485,8 @@
       if (h === "#duale") Object.assign(catalog, { cat: "dual", sub: "", armor: "" });
       show("catalog");
     }
+    if (toTop) window.scrollTo({ top: 0 });
+    toTop = false;
   }
   function updateTabs() {
     const tab = state.view === "crystal" ? "crystals" : state.view === "set" ? "sets" : state.view;
@@ -496,12 +505,8 @@
     updateTabs();
   }
   const VIEW_HASH = { catalog: "", crystals: "#krysztaly", sets: "#sety", prices: "#ceny" };
-  function nav(view) {
-    const hash = VIEW_HASH[view] ?? "";
-    if (location.hash === hash || (!hash && !location.hash)) show(view);
-    else location.hash = hash;
-  }
-  const openRecipe = (id) => { location.hash = "r=" + id; };
+  const nav = (view) => go(VIEW_HASH[view] ?? "");
+  const openRecipe = (id) => go("#r=" + id);
   function openProduct(pid) {
     const r = bestRecipe(String(pid));
     if (r) openRecipe(r.id);
@@ -1898,8 +1903,9 @@
     search.addEventListener("focus", () => { search.select(); renderResults(); });
     search.addEventListener("blur", () => setTimeout(closeResults, 150));
     const openResult = (li) => {
-      if (li.dataset.go) location.hash = li.dataset.go; else openRecipe(li.dataset.id);
+      if (li.dataset.go) go(li.dataset.go); else openRecipe(li.dataset.id);
       search.value = "";
+      closeResults();
       search.blur();
     };
     search.addEventListener("keydown", (e) => {
@@ -1923,7 +1929,7 @@
     document.addEventListener("keydown", (e) => {
       if (e.key === "/" && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); search.focus(); }
       if (e.key === "Enter" && document.activeElement.matches?.("tr[data-open]")) openRecipe(document.activeElement.dataset.open);
-      if (e.key === "Enter" && document.activeElement.matches?.("tr[data-go]")) location.hash = document.activeElement.dataset.go;
+      if (e.key === "Enter" && document.activeElement.matches?.("tr[data-go]")) go(document.activeElement.dataset.go);
     });
 
     document.addEventListener("click", (e) => {
@@ -1985,8 +1991,8 @@
         renderDetail();
         return;
       }
-      const go = t.closest("[data-go]");
-      if (go) { location.hash = go.dataset.go; return; }
+      const link = t.closest("[data-go]");
+      if (link) { go(link.dataset.go); return; }
       const pe = t.closest("[data-plan-ex]");
       if (pe) {
         if (!crystalPage.excluded.includes(pe.dataset.planEx)) crystalPage.excluded.push(pe.dataset.planEx);
