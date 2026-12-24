@@ -185,15 +185,13 @@
   /** Town shops selling the item: [{town, rate}] sorted cheapest first; such items default to "in shop". */
   const shopTowns = (id) => state.shopTowns[id] || null;
   /**
-   * Town tax on NPC shop purchases, in %. The server charges 0% in every town, so a shop sells at the
-   * item's base price wherever it is; the per-town rate from lineage2wiki (`t.rate`) is not applied.
-   */
-  const TOWN_TAX = 0;
-  /**
-   * Price in a town shop: base price plus the town tax (0%). A Luxury Shop entry (`t.lux`) is paid in
+   * Price in a town shop: base price plus the shop's markup in that town (`t.rate` in %, lineage2wiki
+   * city_rate: Giran 10, Oren 15, Dion 20…); castle tax is 0% and not included. A Luxury Shop entry (`t.lux`) is paid in
    * crystals instead, valued at the standard NPC crystal price (see crystalStd).
    */
-  const townPrice = (id, t) => (t?.lux ? luxuryPrice(t.lux) : Math.round(basePrice(id) * (1 + TOWN_TAX / 100)));
+  const townPrice = (id, t) => (t?.lux ? luxuryPrice(t.lux) : Math.round(basePrice(id) * (1 + (t?.rate || 0) / 100)));
+  /** "narzut 10%" for a town shop */
+  const rateText = (t) => `narzut ${t.rate || 0}%`;
   /** Town used for the item's shop price: the user's pick, otherwise the cheapest one. */
   function chosenTown(id) {
     let towns = shopTowns(id);
@@ -208,20 +206,22 @@
     return shopTowns(id) ? null : basePrice(id);
   }
   const townLabel = (t) => (t.lux ? `${t.town}: ${luxText(t.lux)}` : t.town);
-  const townsTitle = (id) => `${fmt(shopPrice(id))} (podatek ${TOWN_TAX}%) w: ${shopTowns(id).map(townLabel).join(", ")}`;
+  const townsTitle = (id) => shopTowns(id).map((t) => `${townLabel(t)}: ${fmt(townPrice(id, t))}${t.lux ? "" : ` (${rateText(t)})`}`).join("\n");
 
   // ---------- Luxury Shop (items traded for crystals) ----------
   const cryUnitCache = new Map();
   /** "95× C + 475× D" */
   const luxText = (cost) => cost.map((c) => (c.id === ADENA_ID ? `${fmt(c.qty)} adena`
     : `${fmt(c.qty)}× ${(Object.keys(CRYSTAL_ID).find((g) => CRYSTAL_ID[g] === c.id) || "?").toUpperCase()}`)).join(" + ");
-  /** Base price of an item sold in a regular town NPC shop (not the Luxury Shop), else null. */
-  const npcOnlyPrice = (id) => (shopTowns(id)?.some((t) => !t.lux) && basePrice(id)
-    ? Math.round(basePrice(id) * (1 + TOWN_TAX / 100)) : null);
+  /** Cheapest price of an item in a regular town NPC shop (not the Luxury Shop), else null. */
+  function npcOnlyPrice(id) {
+    const towns = (shopTowns(id) || []).filter((t) => !t.lux);
+    return towns.length && basePrice(id) ? Math.min(...towns.map((t) => townPrice(id, t))) : null;
+  }
   /**
    * Standard price of one crystal `cid`: the cheapest way to get it by crystallizing something bought
    * only from town NPCs — an NPC shop item, or a Blacksmith dual made of NPC swords + adena (for C
-   * that is Crimson Sword*Crimson Sword: (2 × 967 000 + 34 800) / 784 ≈ 2511 per crystal).
+   * that is Crimson Sword*Crimson Sword: (2 × 1 063 700 + 34 800) / 784 ≈ 2758 per crystal).
    * The market price is not used: the crystal is often missing from the market table or listed at
    * odd prices. Neither are crafts or user overrides, so the value is stable.
    * Returns {unit, it} (the source item) or null.
@@ -251,7 +251,7 @@
     return best;
   }
   const crystalUnit = (cid) => crystalStd(cid)?.unit ?? null;
-  /** "C 2511,2 (Crimson Sword*Crimson Sword) · D 550 (Leather Boots)" for a Luxury Shop price. */
+  /** "C 2757,9 (Crimson Sword*Crimson Sword) · D 605 (Leather Boots)" for a Luxury Shop price. */
   const luxCryText = (cost) => cost.filter((c) => c.id !== ADENA_ID).map((c) => {
     const s = crystalStd(c.id), g = (Object.keys(CRYSTAL_ID).find((k) => CRYSTAL_ID[k] === c.id) || "?").toUpperCase();
     return s ? `${g} ${fmt(s.unit, 1)} (${s.it.name})` : `${g} —`;
@@ -891,7 +891,7 @@
       <div class="t c-shop">${ico("shop")}Kup u NPC</div>
       ${shopAvail
         ? `<div class="v">${fmt(shop)}</div>
-           <div class="s">${town ? `${esc(townLabel(town))} · ` : ""}${town?.lux ? `1 cry = ${esc(luxCryText(town.lux))}` : `podatek ${TOWN_TAX}%`}</div>${profitLine(shop)}`
+           <div class="s">${town ? `${esc(townLabel(town))} · ` : ""}${town?.lux ? `1 cry = ${esc(luxCryText(town.lux))}` : town ? rateText(town) : ""}</div>${profitLine(shop)}`
         : `<div class="v na">nie ma w sklepie</div>`}
       <div class="s">sprzedaż do NPC <b>${sellToNpc}</b></div>
     </div>`;
@@ -928,7 +928,7 @@
           <div class="info">${prod.cat ? `<span class="pill">${esc(CAT_LABEL[prod.cat] || "")}</span>${prod.sub && !["material", "arrow", "etcitem"].includes(prod.sub) ? `<span class="pill">${esc(typeLabel(prod))}</span>` : ""}` : ""}
             ${prod.stats ? `<span class="stats">${statsHtml(prod)}</span>` : ""}</div>
           <div class="info muted">${recipe.kind === "dual"
-            ? `Blacksmith (multisell z lineage2wiki C1): 2 miecze + adena · miecze ze sklepu NPC po cenie bazowej (podatek w miastach ${TOWN_TAX}%; miasto zmienisz w „Ceny składników”)`
+            ? `Blacksmith (multisell z lineage2wiki C1): 2 miecze + adena · miecze ze sklepu NPC z narzutem miasta (np. Giran 10%; miasto zmienisz w „Ceny składników”)`
             : `${esc(recipe.name)} · Create Item lvl ${recipe.level} · ${recipe.mp} MP${recipe.productQty > 1 ? ` · ${recipe.productQty} szt. z craftu` : ""}`}</div>
         </div>
       </div>
@@ -1246,15 +1246,15 @@
     </tr>`;
   }
 
-  /** Town picker for items sold in several town shops (same price everywhere: tax 0%). */
+  /** Town picker for items sold in several town shops (the markup differs per town). */
   function townSelect(id) {
     const towns = shopTowns(id);
     if (!towns || towns.length < 2) return towns ? `<div class="muted small">${esc(towns[0].town)}</div>` : "";
     const pick = state.overrides[id]?.town || "";
     const cheapest = towns.reduce((a, b) => (townPrice(id, b) < townPrice(id, a) ? b : a));
     return `<select class="town-select" data-town="${id}" aria-label="Miasto sklepu dla ${esc(itemName(id))}">
-      <option value="" ${pick ? "" : "selected"}>domyślnie: ${esc(cheapest.town)}</option>
-      ${towns.map((t) => `<option value="${esc(t.town)}" ${pick === t.town ? "selected" : ""}>${esc(t.town)}</option>`).join("")}
+      <option value="" ${pick ? "" : "selected"}>domyślnie: ${esc(cheapest.town)}${cheapest.lux ? "" : ` +${cheapest.rate || 0}%`}</option>
+      ${towns.map((t) => `<option value="${esc(t.town)}" ${pick === t.town ? "selected" : ""}>${esc(t.town)}${t.lux ? "" : ` +${t.rate || 0}%`}</option>`).join("")}
     </select>`;
   }
 
