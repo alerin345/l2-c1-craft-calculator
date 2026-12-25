@@ -350,6 +350,15 @@ svg.i { width: 14px; height: 14px; flex: none; vertical-align: -2px; fill: none;
 .sus + .sus { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 14px; }
 .sus .chips { margin-top: 10px; }
 
+/* ---------- trading ---------- */
+.trade-opts { display: flex; flex-wrap: wrap; gap: 14px 26px; margin-bottom: 24px; padding: 16px 20px; }
+.trade-opts input { width: 76px; }
+#trade-body { gap: 30px; }
+.trade-lead { margin: 4px 0 12px; max-width: 90ch; }
+.demand { font-weight: 700; white-space: nowrap; }
+.demand.high { color: var(--good); } .demand.low { color: var(--bad); } .demand.few { color: var(--sell); }
+.avoid { display: flex; gap: 12px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); }
+
 .toast {
   position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px); opacity: 0; pointer-events: none; text-align: center;
   background: var(--accent); color: var(--on-accent); border-radius: 10px; font-weight: 600; padding: 10px 18px; transition: .2s; z-index: 50;
@@ -358,10 +367,16 @@ svg.i { width: 14px; height: 14px; flex: none; vertical-align: -2px; fill: none;
 @media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
 
 /* ---------- responsive ---------- */
-@media (max-width: 1140px) {
+@media (max-width: 1240px) {
   .top-in { grid-template-columns: 1fr auto; gap: 10px 20px; }
   #search-top { grid-column: 1 / -1; grid-row: 2; }
   #search-top:empty { display: none; }
+}
+/* tablets: brand and search in one row, all tabs below */
+@media (min-width: 761px) and (max-width: 960px) {
+  .top-in { grid-template-columns: auto minmax(0, 1fr); }
+  .top-in #search-top { grid-column: 2; grid-row: 1; }
+  .tabs { grid-column: 1 / -1; }
 }
 @media (max-width: 900px) {
   .prices-layout { grid-template-columns: minmax(0, 1fr); }
@@ -378,10 +393,10 @@ svg.i { width: 14px; height: 14px; flex: none; vertical-align: -2px; fill: none;
   .top-in #search-top { grid-row: auto; }
   main { padding: 18px 16px 28px; }
   .tabs {
-    position: fixed; left: 0; right: 0; bottom: 0; z-index: 35; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0;
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 35; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0;
     background: var(--panel); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom);
   }
-  .tab, .tab:hover { flex-direction: column; justify-content: center; gap: 4px; min-height: 66px; padding: 0; font-size: 12.5px; font-weight: 500; color: var(--muted); background: none; }
+  .tab, .tab:hover { flex-direction: column; justify-content: center; gap: 4px; min-height: 66px; padding: 0; font-size: 12px; font-weight: 500; color: var(--muted); background: none; }
   .tab svg.i { display: block; width: 44px; height: 28px; padding: 5px 12px; border-radius: 14px; }
   .tab[aria-current] { background: none; color: var(--text); font-weight: 800; }
   .tab[aria-current] svg.i { background: var(--accent); color: var(--on-accent); }
@@ -410,6 +425,7 @@ svg.i { width: 14px; height: 14px; flex: none; vertical-align: -2px; fill: none;
   .pieces { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .piece { padding: 12px; }
   .step-foot .btn { width: 100%; }
+  .trade-opts .inline-field { flex: 1 1 100%; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
   details.panel > summary { padding: 16px; }
   details.panel > :not(summary) { margin: 0 16px 16px; }
   .gbtn { flex: 1 1 130px; }

@@ -21,7 +21,7 @@
     recipeById: new Map(),
     byProduct: new Map(), // productId -> [recipe]
     usedIn: new Map(),    // itemId -> Set(productId)
-    market: {},           // id -> {buy,sell,last,change,base,alias}
+    market: {},           // id -> {buy,sell,last,change,alias,moves: [buy changes, sell changes, readings]}
     overrides: load(LS_PRICES, {}), // id -> {buy?, sell?, shop?: bool}
     modes: load(LS_MODES, {}),      // id -> "buy" | "craft"
     opts: Object.assign({ count: 1, strategy: "auto", recipeCost: false, useShop: true }, load(LS_OPTS, {})),
@@ -501,6 +501,7 @@
       if (Number(m[1]) !== state.selected) { state.selected = Number(m[1]); state.collapsed.clear(); state.way = null; }
       show("item");
     } else if (h === "#ceny") show("prices");
+    else if (h === "#handel") show("trade");
     else if (h === "#krysztaly") show("crystals");
     else if (h === "#sety") show("sets");
     else if (/^#set=/.test(h)) {
@@ -515,8 +516,8 @@
     if (toTop) window.scrollTo({ top: 0 });
     toTop = false;
   }
-  const VIEWS = ["start", "catalog", "item", "crystals", "sets", "set", "prices"];
-  const VIEW_TITLE = { start: "", catalog: "Itemy", crystals: "Kryształy", sets: "Sety", prices: "Ceny" };
+  const VIEWS = ["start", "catalog", "item", "crystals", "sets", "set", "trade", "prices"];
+  const VIEW_TITLE = { start: "", catalog: "Itemy", crystals: "Kryształy", sets: "Sety", trade: "Handel", prices: "Ceny" };
   function updateTabs() {
     const tab = { item: "catalog", set: "sets" }[state.view] || state.view;
     document.querySelectorAll(".tab").forEach((b) => (b.dataset.tab === tab ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
@@ -526,7 +527,7 @@
   }
   const RENDER = {
     start: () => renderStart(), catalog: () => renderCatalog(), item: () => renderDetail(), crystals: () => renderCrystals(),
-    sets: () => renderSets(), set: () => renderSetPage(), prices: () => renderPrices(),
+    sets: () => renderSets(), set: () => renderSetPage(), trade: () => renderTrade(), prices: () => renderPrices(),
   };
   function show(view) {
     state.view = view;
@@ -1348,6 +1349,105 @@
     }).join("") || `<tr><td colspan="7" class="empty-row rt-main">Brak itemów.</td></tr>`;
   }
 
+  // ---------- trading (#handel) ----------
+  const TRADE_MIN = 0.03; // a smaller margin is not worth the effort
+  const TRADE_SPIKE = 2;  // asked this many times more than before: may be a single odd listing
+  const DEMAND = {
+    high: { label: "wysoki", weight: 1 }, mid: { label: "średni", weight: 0.6 },
+    few: { label: "mało danych", weight: 0.4 }, low: { label: "niski", weight: 0.2 },
+  };
+  const tradeOpt = (key, def) => { const v = Number(state.opts[key] ?? def); return v >= 0 ? v / 100 : def / 100; };
+
+  /** Estimated demand: the table has no volumes, so it is how many items use it and how often its price moves. */
+  function demandOf(id) {
+    const used = state.usedIn.get(id)?.size || 0;
+    const [, moved, n] = state.market[id]?.moves || [0, 0, 0];
+    const pace = n > 1 ? moved / (n - 1) : 0;
+    const level = n < 6 && used < 9 ? "few" : used >= 40 && (pace >= 0.2 || !n) ? "high" : used >= 9 || pace >= 0.6 ? "mid" : "low";
+    return { level, used, moved, n };
+  }
+  /** Material cost of crafting one `id` with skup prices; null when it cannot be crafted or a price is missing or estimated. */
+  function matsCost(id, memo) {
+    const rec = bestRecipe(id), c = rec && craftCost(rec, "buy", memo);
+    return c && c.unit && !c.missing && !c.est ? c.unit : null;
+  }
+
+  /** Every priced item sorted into: flip (resell), bid (place your own buy order), craft (craft and sell), avoid. */
+  function tradeRows() {
+    const memo = new Map(), out = { flip: [], bid: [], craft: [], avoid: [] };
+    const fb = tradeOpt("feeBuy", 5), fs = tradeOpt("feeSell", 5), want = tradeOpt("tradeWant", 15);
+    for (const id of new Set([...Object.keys(state.market), ...Object.keys(state.overrides)])) {
+      const it = state.items[id], buy = marketPrice(id, "buy"), sell = marketPrice(id, "sell");
+      if (!it || !sell) continue;
+      const m = state.market[id] || {}, own = state.overrides[id] || {};
+      const income = sell * (1 - fs), demand = demandOf(id), craft = matsCost(id, memo);
+      const row = (cost, more) => {
+        const net = income - cost, roi = net / cost;
+        return Object.assign({ id, it, buy, sell, net, roi, demand, craft, max: income / (1 + fb),
+          pick: Math.min(roi, 0.3) * DEMAND[demand.level].weight }, more);
+      };
+      const avoid = (why) => out.avoid.push(row((buy || sell) * (1 + fb), { why }));
+      if (!("sell" in own) && m.last && sell > TRADE_SPIKE * m.last) {
+        avoid(`Sprzedaż skoczyła z ${fmt(m.last)} na ${fmt(sell)}. To może być pojedyncza oferta.`);
+        continue;
+      }
+      if (craft != null) {
+        const c = row(craft * (1 + fb), { cost: craft * (1 + fb) });
+        if (c.roi >= TRADE_MIN) out.craft.push(c);
+      }
+      if (!buy) continue;
+      if (m.moves && m.moves[2] > 5 && !m.moves[0] && !m.moves[1] && !("sell" in own) && !("buy" in own)) {
+        avoid("Cena nie zmieniła się ani razu, więc raczej nikt tym nie handluje.");
+        continue;
+      }
+      // half of the NPC price is what the table holds until someone places a real order
+      const unreal = !("buy" in own) && (evalItem(id, "buy", memo).low != null || (it.price && Math.abs(buy - it.price / 2) <= it.price * 0.02));
+      if (unreal && buy < row(0).max) {
+        const bid = income / (1 + want) / (1 + fb);
+        out.bid.push(row(bid * (1 + fb), { bid }));
+        continue;
+      }
+      const r = row(buy * (1 + fb));
+      if (r.roi >= TRADE_MIN) out.flip.push(r);
+      else avoid(r.net < 0 ? `Po opłatach tracisz ${fmt(-r.roi * 100, 1)}%.` : `Po opłatach zostaje tylko ${fmt(r.roi * 100, 1)}%.`);
+    }
+    const key = { roi: "roi", net: "net" }[state.opts.tradeSort] || "pick";
+    for (const k of ["flip", "bid", "craft"]) out[k].sort((a, b) => b[key] - a[key] || b.demand.used - a.demand.used);
+    out.avoid.sort((a, b) => b.demand.used - a.demand.used);
+    return out;
+  }
+
+  function renderTrade() {
+    for (const [sel, key, def] of [["#fee-buy", "feeBuy", 5], ["#fee-sell", "feeSell", 5], ["#trade-want", "tradeWant", 15]]) $(sel).value = state.opts[key] ?? def;
+    $("#trade-sort").value = state.opts.tradeSort || "pick";
+    const t = tradeRows();
+    const name = (r) => `<td class="rt-main"><div class="item-cell">${iconHtml(r.it)}<div><span class="item-name${state.byProduct.has(r.id) ? ` linkish" data-product="${r.id}` : ""}">${esc(r.it.name)}</span></div></div></td>`;
+    const price = (r, col, label) => `<td class="num" data-label="${label}"><span class="editable" ${editAttrs(r.id, col)}>${fmt(marketPrice(r.id, col))}</span></td>`;
+    const num = (label, v, cls = "") => `<td class="num ${cls}" data-label="${label}">${v}</td>`;
+    const gain = (r) => num("Zysk za szt.", `<b>${fmtSigned(r.net)}</b>`, r.net > 0 ? "pos" : "neg") + num("Marża", `${fmt(r.roi * 100, 1)}%`);
+    const demand = (r) => {
+      const d = r.demand;
+      const how = [d.used ? `w ${fmt(d.used)} ${plural(d.used, "itemie", "itemach", "itemach")}` : "", d.n > 1 ? `${d.moved} ${plural(d.moved, "zmiana", "zmiany", "zmian")} ceny` : ""].filter(Boolean).join(", ");
+      return `<td data-label="Popyt" class="rt-wide"><span class="demand ${d.level}">${DEMAND[d.level].label}</span><div class="town">${how}</div></td>`;
+    };
+    const table = (heads, rows) => `<div class="table-scroll"><table class="grid rtable trade" style="--cols:3">
+      <thead><tr><th>Item</th>${heads.map(([h, tip]) => `<th class="num"${tip ? ` title="${tip}"` : ""}>${h}</th>`).join("")}<th>Popyt</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
+    const part = (title, text, rows, html) => `<section><h2>${title}</h2><p class="muted trade-lead">${text}</p>${rows.length ? html() : '<p class="panel muted">Teraz nic się tu nie opłaca.</p>'}</section>`;
+
+    $("#trade-body").innerHTML =
+      part("Skupuj i odsprzedawaj", "Wystaw skup trochę powyżej najwyższego, a potem sprzedaj trochę poniżej najtańszej oferty. Zacznij od małej partii.", t.flip, () => table(
+        [["Skup"], ["Sprzedaż"], ["Zysk za szt."], ["Marża"], ["Skup najwyżej za", "Przy tej cenie skupu wychodzisz na zero"]],
+        t.flip.map((r) => `<tr>${name(r)}${price(r, "buy", "Skup")}${price(r, "sell", "Sprzedaż")}${gain(r)}${num("Skup najwyżej za", fmt(Math.floor(r.max)))}${demand(r)}</tr>`)))
+      + part("Wystaw własny skup", `Skup w tabeli jest tu nierealnie niski. Proponujemy cenę, przy której zarabiasz ${fmt(tradeOpt("tradeWant", 15) * 100, 1)}%. Jeśli jest poniżej kosztu craftu, chętnych do sprzedaży może być mało.`, t.bid, () => table(
+        [["Twój skup"], ["Sprzedaż"], ["Zysk za szt."], ["Marża"], ["Koszt craftu", "Materiały kupione przez skup"]],
+        t.bid.map((r) => `<tr>${name(r)}${num("Twój skup", `<b class="c-buy">${fmt(r.bid)}</b><div class="town">w tabeli ${fmt(r.buy)}</div>`)}${price(r, "sell", "Sprzedaż")}${gain(r)}${num("Koszt craftu", fmt(r.craft))}${demand(r)}</tr>`)))
+      + part("Scraftuj na sprzedaż", "Materiały przez skup, gotowy item na rynek. Koszt zawiera opłatę od kupna.", t.craft, () => table(
+        [["Koszt"], ["Sprzedaż"], ["Zysk za szt."], ["Marża"]],
+        t.craft.map((r) => `<tr>${name(r)}${num("Koszt", fmt(r.cost))}${price(r, "sell", "Sprzedaż")}${gain(r)}${demand(r)}</tr>`)))
+      + (t.avoid.length ? `<details class="panel" data-fold="avoid" ${state.folds.has("avoid") ? "open" : ""}><summary><h2>Omijaj</h2><span class="muted small">${items_(t.avoid.length)}, które kuszą albo są popularne, ale nie zarabiają</span></summary>
+        <div>${t.avoid.map((r) => `<div class="avoid">${iconHtml(r.it)}<div><b>${esc(r.it.name)}</b><div class="muted small">${r.why}</div></div></div>`).join("")}</div></details>` : "");
+  }
+
   // ---------- crystallization view ----------
   const cryView = Object.assign({ grade: "", src: "", q: "", incomplete: false }, load(LS_CRY, {}));
   const CRY_SRC_LABEL = { shop: "Sklep NPC", dual: "Dual (Blacksmith)", craft: "Craft", market: "Rynek" };
@@ -2064,6 +2164,13 @@
         save(LS_OPTS, state.opts); renderDetail();
       } else if (t.id === "strategy" || t.id === "strategy-side") {
         state.opts.strategy = t.value; save(LS_OPTS, state.opts); invalidate(); rerender();
+      } else if (t.id === "fee-buy" || t.id === "fee-sell" || t.id === "trade-want") {
+        const key = { "fee-buy": "feeBuy", "fee-sell": "feeSell", "trade-want": "tradeWant" }[t.id];
+        if (t.value === "") delete state.opts[key]; // empty = back to the default
+        else state.opts[key] = Math.min(Number(t.max), Math.max(Number(t.min), Number(t.value)));
+        save(LS_OPTS, state.opts); renderTrade();
+      } else if (t.id === "trade-sort") {
+        state.opts.tradeSort = t.value; save(LS_OPTS, state.opts); renderTrade();
       } else if (t.id === "opt-recipe") {
         state.opts.recipeCost = t.checked; save(LS_OPTS, state.opts); invalidate(); renderDetail();
       } else if (t.id === "opt-shop") {
@@ -2126,7 +2233,7 @@
   // ---------- market prices ----------
   /**
    * Market table -> the prices.json shape the app uses. Accepts our /api/prices output
-   * ({updated, items: [{name, alias, buy, sell, last, change}]}) or, without the API, the raw
+   * ({updated, items: [{name, alias, buy, sell, last, change, moves}]}) or, without the API, the raw
    * l2legacy-tools market.json (short keys, `src` header).
    */
   function convertMarket(m) {
@@ -2141,6 +2248,7 @@
         ? m.items.map((i) => ({
           name: i.n, alias: i.a, buy: i.b, sell: i.x, last: i.l,
           change: i.c != null ? Math.round(i.c * 10000) / 100 : null, // fraction -> %
+          moves: Array.isArray(i.h) ? [1, 2].map((k) => i.h.filter((x, n) => n && x[k] !== i.h[n - 1][k]).length).concat(i.h.length) : null,
         }))
         : m.items,
     };
@@ -2237,7 +2345,7 @@
         id = "m:" + norm(p.name).replace(/ /g, "-");
         state.items[id] = { id, name: p.name };
       }
-      state.market[id] = { buy: p.buy, sell: p.sell, last: p.last, change: p.change, alias: p.alias };
+      state.market[id] = { buy: p.buy, sell: p.sell, last: p.last, change: p.change, alias: p.alias, moves: p.moves };
     }
     const live = prices.source === "l2legacy-tools";
     $("#meta").textContent = `Server ${prices.server} · ceny z ${prices.updated}${live ? "" : " (offline)"}`;

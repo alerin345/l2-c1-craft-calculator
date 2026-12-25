@@ -20,9 +20,16 @@ let cache = null; // { upstreamEtag, etag, body } — survives between calls on 
 /**
  * Maps the upstream table to our own shape with readable keys and only what the calculator uses
  * (no source/author info, icons, slugs, base price, ROI or price history):
- *   { updated: "YYYY-MM-DD", items: [{ name, alias?, buy, sell, last, change }] }
- * buy = MAX Buy, sell = MIN Sell, last = last deal, change = price change in %.
+ *   { updated: "YYYY-MM-DD", items: [{ name, alias?, buy, sell, last, change, moves }] }
+ * buy = MAX Buy, sell = MIN Sell, last = last deal, change = price change in %,
+ * moves = how lively the price is, see movesOf().
  */
+/** [times the buy price changed, times the sell price changed, readings] over the price history. */
+function movesOf(h) {
+  if (!Array.isArray(h)) return null;
+  const count = (k) => h.filter((x, i) => i && x[k] !== h[i - 1][k]).length;
+  return [count(1), count(2), h.length];
+}
 function toApi(market) {
   return {
     updated: market.src.updated,
@@ -33,6 +40,7 @@ function toApi(market) {
         sell: i.x ?? null,
         last: i.l ?? null,
         change: i.c != null ? Math.round(i.c * 10000) / 100 : null, // fraction -> %
+        moves: movesOf(i.h),
       };
       if (i.a) item.alias = i.a;
       return item;
