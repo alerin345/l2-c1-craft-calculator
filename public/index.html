@@ -4,40 +4,41 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>L2 C1 Craft Calculator</title>
-  <meta name="description" content="Kalkulator craftu Lineage 2 C1 — koszt materiałów przy skupie (MAX Buy), zwykłym kupnie (MIN Sell) i w sklepie NPC.">
+  <meta name="description" content="Kalkulator craftu Lineage 2 C1: najtańsza droga do itemu, setu i kryształów. Craft ze skupu, z kupna albo gotowe u NPC.">
+  <meta name="theme-color" content="#171716">
   <link rel="icon" href="icons/etc_recipe_blue_i00.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="top">
-    <a class="brand" href="#" data-nav="catalog">
-      <img class="logo" src="icons/etc_recipe_blue_i00.png" alt="">
-      <div>
-        <div class="title">Craft Calculator <span class="chip">C1</span></div>
-        <div class="sub" id="meta">Ładowanie danych…</div>
+    <div class="top-in">
+      <a class="brand" href="#">
+        <img class="logo" src="icons/etc_recipe_blue_i00.png" alt="">
+        <span>
+          <span class="title">Craft Calculator</span>
+          <span class="sub" id="meta">Ładowanie danych…</span>
+        </span>
+      </a>
+
+      <div id="search-top">
+        <div class="search-wrap" id="search-wrap">
+          <input id="search" type="search" autocomplete="off" spellcheck="false"
+                 placeholder="Wpisz nazwę, np. Karmian Tunic" aria-label="Szukaj itemu, setu lub kryształu">
+          <kbd class="kbd">/</kbd>
+          <ul id="results" class="results" role="listbox" aria-label="Wyniki"></ul>
+        </div>
       </div>
-    </a>
 
-    <div class="search-wrap">
-      <span class="search-ico" aria-hidden="true">⌕</span>
-      <input id="search" type="search" autocomplete="off" spellcheck="false"
-             placeholder="Szukaj itemu lub setu… (np. Steel, Karmian, Blacksmith's Frame)" aria-label="Szukaj itemu">
-      <kbd class="kbd">/</kbd>
-      <ul id="results" class="results" role="listbox"></ul>
-    </div>
-
-    <nav class="tabs" role="tablist">
-      <button class="tab" data-nav="catalog" role="tab">Katalog</button>
-      <button class="tab" data-nav="crystals" role="tab">Krystalizacja</button>
-      <button class="tab" data-nav="sets" role="tab">Sety</button>
-      <button class="tab" data-nav="prices" role="tab">Ceny</button>
-    </nav>
-
-    <div class="price-key" aria-label="Źródła cen">
-      <span class="pk shop"><svg class="i" aria-hidden="true"><use href="#i-shop"/></svg>NPC <span>sklep w mieście</span></span>
-      <span class="pk buy"><svg class="i" aria-hidden="true"><use href="#i-buy"/></svg>Skup <span>wystawiasz zlecenie i czekasz (MAX Buy)</span></span>
-      <span class="pk sell"><svg class="i" aria-hidden="true"><use href="#i-sell"/></svg>Kupno <span>kupujesz od ręki (MIN Sell)</span></span>
-      <span class="pk-hint">podświetlona cena = najtańsza droga</span>
+      <nav class="tabs" aria-label="Główna">
+        <a class="tab" href="#" data-tab="start"><svg class="i" aria-hidden="true"><use href="#i-home"/></svg><span class="lg-only">Start</span><span class="sm-only">Start</span></a>
+        <a class="tab" href="#itemy" data-tab="catalog"><svg class="i" aria-hidden="true"><use href="#i-item"/></svg><span class="lg-only">Zrób item</span><span class="sm-only">Item</span></a>
+        <a class="tab" href="#sety" data-tab="sets"><svg class="i" aria-hidden="true"><use href="#i-set"/></svg><span class="lg-only">Skompletuj set</span><span class="sm-only">Sety</span></a>
+        <a class="tab" href="#krysztaly" data-tab="crystals"><svg class="i" aria-hidden="true"><use href="#i-cry"/></svg><span class="lg-only">Zdobądź kryształy</span><span class="sm-only">Kryształy</span></a>
+        <a class="tab" href="#ceny" data-tab="prices"><svg class="i" aria-hidden="true"><use href="#i-price"/></svg><span class="lg-only">Popraw ceny</span><span class="sm-only">Ceny</span></a>
+      </nav>
     </div>
   </header>
 
@@ -46,228 +47,191 @@
     <symbol id="i-buy" viewBox="0 0 24 24"><path d="M6 3h12M6 21h12M7 3v3a5 5 0 0 0 10 0V3M7 21v-3a5 5 0 0 1 10 0v3"/></symbol>
     <symbol id="i-sell" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></symbol>
     <symbol id="i-ok" viewBox="0 0 24 24"><path d="M5 12l5 5L20 7"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8v10h-6v-6H9v6H3z"/></symbol>
+    <symbol id="i-item" viewBox="0 0 24 24"><path d="M14 4l6 6-9 9-6 1 1-6z"/></symbol>
+    <symbol id="i-set" viewBox="0 0 24 24"><path d="M8 3l4 2 4-2 5 4-3 4v10H6V11L3 7z"/></symbol>
+    <symbol id="i-cry" viewBox="0 0 24 24"><path d="M12 2l6 8-6 12L6 10z"/></symbol>
+    <symbol id="i-price" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></symbol>
   </svg>
 
   <main>
-    <!-- Catalog (home) -->
-    <section id="view-catalog" class="view">
-      <div class="catalog-layout">
-        <button class="btn filters-toggle" id="filters-toggle" aria-expanded="false" aria-controls="filters">Filtry</button>
-        <aside class="sidebar" id="filters">
-          <div class="side-block">
-            <div class="side-title">Kategoria</div>
-            <div class="cat-list" id="cat-list"></div>
-          </div>
-          <div class="side-block">
-            <div class="side-title">Grade</div>
-            <div class="chips" id="grade-chips"></div>
-          </div>
-          <div class="side-block" id="armor-block">
-            <div class="side-title">Typ zbroi</div>
-            <div class="chips" id="armor-chips"></div>
-          </div>
-          <div class="side-block hidden" id="src-block">
-            <div class="side-title" title="Ze sklepu NPC: oba miecze są w sklepie w mieście (lineage2wiki C1), liczone po najtańszym mieście. Z matsów: żaden miecz nie jest w sklepie.">Miecze do duala</div>
-            <div class="chips" id="src-chips"></div>
-          </div>
-          <div class="side-block" id="sub-block">
-            <div class="side-title">Rodzaj</div>
-            <div class="chips" id="sub-chips"></div>
-          </div>
-          <div class="side-block" id="strategy-block">
-            <div class="side-title" title="Jak liczyć składniki, które da się scraftować (np. miecze do duali)">Półprodukty</div>
-            <select id="strategy-side" class="side-select">
+    <!-- Start: pick a task -->
+    <section id="view-start" class="view">
+      <div class="hero">
+        <h1>Co chcesz zdobyć?</h1>
+        <p class="muted">Pokażemy najtańszą drogę i listę zakupów.</p>
+        <div id="search-hero"></div>
+      </div>
+      <div id="start-body"></div>
+    </section>
+
+    <!-- Items (#itemy, #duale) -->
+    <section id="view-catalog" class="view hidden">
+      <div class="page-head">
+        <div>
+          <h1 class="h1" id="catalog-title">Wszystkie itemy</h1>
+          <p class="muted" id="catalog-meta"></p>
+        </div>
+      </div>
+      <button class="btn filters-toggle" id="filters-toggle" aria-expanded="false" aria-controls="filters">Filtry</button>
+      <div class="panel filters" id="filters">
+        <div class="f-block"><div class="f-title">Rodzaj</div><div class="chips" id="cat-list"></div></div>
+        <div class="f-block"><div class="f-title">Grade</div><div class="chips" id="grade-chips"></div></div>
+        <div class="f-block" id="armor-block"><div class="f-title">Typ zbroi</div><div class="chips" id="armor-chips"></div></div>
+        <div class="f-block hidden" id="src-block">
+          <div class="f-title" title="Ze sklepu NPC: oba miecze są w sklepie w mieście (lineage2wiki C1), liczone po najtańszym mieście. Z matsów: żaden miecz nie jest w sklepie.">Miecze do duala</div>
+          <div class="chips" id="src-chips"></div>
+        </div>
+        <div class="f-block" id="sub-block"><div class="f-title">Miejsce i typ</div><div class="chips" id="sub-chips"></div></div>
+        <div class="f-tools">
+          <input id="catalog-search" type="search" placeholder="Filtruj po nazwie" aria-label="Filtruj listę">
+          <select id="catalog-sort" aria-label="Sortowanie">
+            <option value="grade">Pogrupowane, od najniższego grade</option>
+            <option value="name">Sortuj: nazwa</option>
+            <option value="buy">Sortuj: koszt (skup)</option>
+            <option value="sell">Sortuj: koszt (kupno)</option>
+            <option value="shop">Sortuj: cena NPC</option>
+            <option value="profit">Sortuj: zysk</option>
+            <option value="roi">Sortuj: zysk %</option>
+            <option value="cry">Sortuj: cena za 1 kryształ</option>
+          </select>
+          <label class="inline-field" id="strategy-block" title="Jak liczyć składniki, które da się scraftować (np. miecze do duali)">Półprodukty
+            <select id="strategy-side">
               <option value="auto">auto (taniej)</option>
               <option value="craft">craftuj wszystko</option>
               <option value="buy">kupuj gotowe</option>
             </select>
-            <p class="muted small strategy-warn hidden">Wymuszony tryb — składniki nie są brane z najtańszego źródła.</p>
-          </div>
-          <div class="side-block">
-            <label class="check"><input type="checkbox" id="only-market"> tylko z ceną rynkową produktu</label>
-            <label class="check"><input type="checkbox" id="only-complete"> tylko z pełnym kosztem</label>
-          </div>
-          <button class="btn ghost full" id="clear-filters">Wyczyść filtry</button>
-        </aside>
+          </label>
+          <label class="check"><input type="checkbox" id="only-market"> tylko z ceną na rynku</label>
+          <label class="check"><input type="checkbox" id="only-complete"> tylko z pełnym kosztem</label>
+          <button class="btn ghost" id="clear-filters">Wyczyść filtry</button>
+        </div>
+      </div>
+      <div id="missing-panel"></div>
+      <div id="catalog-list"></div>
+      <p class="muted small legend">
+        Duża cena to najtańsza droga. <span class="est">≈</span> zawiera ceny szacowane,
+        <span class="missing">*</span> brakuje ceny części składników, więc koszt jest zaniżony.
+        Koszt uwzględnia szansę craftu i najtańszy wariant receptury.
+      </p>
+    </section>
 
-        <div class="results-pane">
-          <div class="results-head">
-            <div>
-              <h1 class="h1">Katalog craftu</h1>
-              <p class="muted small" id="catalog-meta"></p>
-            </div>
-            <div class="results-tools">
-              <input id="catalog-search" type="search" placeholder="Filtruj listę…" aria-label="Filtruj listę">
-              <select id="catalog-sort" aria-label="Sortowanie">
-                <option value="grade">Sortuj: grade, poziom</option>
-                <option value="name">Sortuj: nazwa</option>
-                <option value="profit">Sortuj: zysk</option>
-                <option value="roi">Sortuj: zysk %</option>
-                <option value="sell">Sortuj: koszt (kupno)</option>
-                <option value="buy">Sortuj: koszt (skup)</option>
-                <option value="shop">Sortuj: cena NPC</option>
-                <option value="cry">Sortuj: cena za 1 cry</option>
-              </select>
-            </div>
+    <!-- One item, step by step (#r=<recipe>) -->
+    <section id="view-item" class="view hidden"><div id="detail" class="stack"></div></section>
+
+    <!-- Crystals: how many, what pays off, cheapest items (#krysztaly, #k=c) -->
+    <section id="view-crystals" class="view hidden">
+      <div class="page-head">
+        <div>
+          <h1 class="h1">Zdobądź kryształy</h1>
+          <p class="muted">Porównamy zakup na rynku z kupnem itemów do krystalizacji.</p>
+        </div>
+      </div>
+      <div class="stack">
+        <div id="cry-steps" class="stack"></div>
+        <section>
+          <div class="section-title">
+            <h2 id="cry-title">Najtańsze itemy</h2>
+            <input id="cry-search" type="search" placeholder="Filtruj po nazwie" aria-label="Filtruj itemy">
           </div>
-
-          <div id="missing-panel"></div>
-
+          <div class="row-tools">
+            <div class="chips" id="cry-src-chips" role="group" aria-label="Źródło itemu"></div>
+            <label class="check"><input type="checkbox" id="cry-incomplete"> pokaż z niepełnym lub szacowanym kosztem</label>
+          </div>
           <div class="table-scroll">
-            <table class="grid catalog rtable" id="catalog-table" style="--cols:3">
-              <thead>
-                <tr class="grp">
-                  <th></th><th class="hide-sm"></th>
-                  <th colspan="2" class="grp-span sep">Koszt craftu · matsy przez…</th>
-                  <th colspan="2" class="grp-span sep">Gotowy item</th>
-                  <th class="sep"></th><th class="col-cry"></th><th class="col-cry"></th>
-                </tr>
-                <tr>
-                  <th>Item</th>
-                  <th class="num hide-sm">Lvl</th>
-                  <th class="num grp-buy sep" title="Koszt 1 szt. przy matsach kupionych przez skup (MAX Buy)"><svg class="i" aria-hidden="true"><use href="#i-buy"/></svg> Skup</th>
-                  <th class="num grp-sell" title="Koszt 1 szt. przy matsach kupionych od ręki z rynku (MIN Sell)"><svg class="i" aria-hidden="true"><use href="#i-sell"/></svg> Kupno</th>
-                  <th class="num grp-shop sep" title="Cena gotowego itemu w sklepie NPC (najtańsze miasto)"><svg class="i" aria-hidden="true"><use href="#i-shop"/></svg> NPC</th>
-                  <th class="num" title="Cena gotowego itemu na rynku (MIN Sell)">Rynek</th>
-                  <th class="num sep" title="Rynek − koszt (kupno)">Zysk</th>
-                  <th class="num col-cry" title="Ile kryształów daje crystallize gotowego itemu">Cry</th>
-                  <th class="num col-cry" title="Koszt (kupno) ÷ liczba kryształów. Zielone = taniej niż kryształ na rynku (MIN Sell)">Cena / cry</th>
-                </tr>
-              </thead>
+            <table class="grid rtable" id="cry-table" style="--cols:3">
+              <thead><tr>
+                <th>Item</th>
+                <th>Skąd</th>
+                <th class="num">Kryształy</th>
+                <th class="num" title="Najtańszy koszt zdobycia 1 szt. itemu">Koszt</th>
+                <th class="num" title="Koszt itemu ÷ liczba kryształów">Za kryształ</th>
+                <th class="num" title="Cena za kryształ minus kryształ na rynku. Ujemne = taniej niż rynek">Wobec rynku</th>
+              </tr></thead>
               <tbody></tbody>
             </table>
           </div>
+          <p class="muted small legend" id="cry-meta"></p>
           <p class="muted small legend">
-            <span class="p best buy"><svg class="i" aria-hidden="true"><use href="#i-ok"/></svg>123</span> najtańsza droga zdobycia itemu (craft albo sklep NPC) ·
-            <span class="missing">*</span> koszt niepełny — brakuje ceny części składników (liczone jako 0).
-            Koszt uwzględnia szansę craftu i najtańszy wariant receptury.
+            Każdy item liczony jest z najtańszego źródła: sklep NPC (cena bazowa i narzut miasta, np. Giran 10%),
+            dual u Blacksmitha (2 miecze i adena), craft z matsów albo rynek. Liczba kryształów według lineage2wiki C1.
           </p>
-        </div>
+        </section>
       </div>
     </section>
 
-    <!-- Item detail -->
-    <section id="view-item" class="view hidden">
-      <button class="back" data-nav="catalog">← Katalog</button>
-      <div id="detail"></div>
-    </section>
-
-    <!-- Crystallization: cheapest price per crystal -->
-    <section id="view-crystals" class="view hidden">
-      <div class="results-head">
-        <div>
-          <h1 class="h1">Krystalizacja — najtańszy kryształ</h1>
-          <p class="muted small" id="cry-meta"></p>
-        </div>
-        <div class="results-tools">
-          <input id="cry-search" type="search" placeholder="Filtruj itemy…" aria-label="Filtruj itemy">
-        </div>
-      </div>
-      <div class="cry-best" id="cry-best"></div>
-      <div class="cry-filters">
-        <div class="chips" id="cry-grade-chips" role="group" aria-label="Grade kryształu"></div>
-        <div class="chips" id="cry-src-chips" role="group" aria-label="Źródło itemu"></div>
-        <label class="check"><input type="checkbox" id="cry-incomplete"> pokaż z niepełnym / szacowanym kosztem</label>
-      </div>
-      <div class="table-scroll">
-        <table class="grid rtable" id="cry-table" style="--cols:3">
-          <thead><tr>
-            <th>Item do crystallize</th>
-            <th>Skąd</th>
-            <th class="num">Kryształy</th>
-            <th class="num" title="Najtańszy koszt zdobycia 1 szt. itemu">Koszt itemu</th>
-            <th class="num" title="Koszt itemu ÷ liczba kryształów">Cena / cry</th>
-            <th class="num" title="Cena / cry − kryształ na rynku (MIN Sell). Ujemne = taniej niż rynek">vs rynek</th>
-          </tr></thead>
-          <tbody></tbody>
-        </table>
-      </div>
-      <p class="muted small legend">
-        Każdy item liczony jest z najtańszego źródła: sklep NPC (cena bazowa + narzut miasta, np. Giran 10%),
-        dual u Blacksmitha (2 miecze + adena), craft z matsów albo rynek. Kryształy z crystallize wg lineage2wiki C1 (grade kryształu = grade itemu).
-      </p>
-    </section>
-
-    <!-- One crystal grade: cheapest crystallize sources + purchase planner (#k=d) -->
-    <section id="view-crystal" class="view hidden">
-      <button class="back" data-nav="crystals">← Krystalizacja</button>
-      <div id="crystal-detail"></div>
-    </section>
-
-    <!-- Armor sets: cost of a whole set, per way of getting it (#sety) -->
+    <!-- Armor sets (#sety) -->
     <section id="view-sets" class="view hidden">
-      <div class="results-head">
+      <div class="page-head">
         <div>
-          <h1 class="h1">Sety zbroi — porównanie</h1>
-          <p class="muted small" id="sets-meta"></p>
+          <h1 class="h1">Skompletuj set</h1>
+          <p class="muted" id="sets-meta"></p>
         </div>
-        <div class="results-tools">
-          <input id="set-search" type="search" placeholder="Filtruj sety… (np. Karmian)" aria-label="Filtruj sety">
-          <select id="set-sort" aria-label="Sortowanie">
-            <option value="grade">Sortuj: grade</option>
-            <option value="mix">Sortuj: najtańszy set</option>
-            <option value="name">Sortuj: nazwa</option>
-          </select>
-        </div>
-      </div>
-      <div class="cry-filters">
         <div class="chips" id="set-grade-chips" role="group" aria-label="Grade"></div>
+      </div>
+      <div class="row-tools">
         <div class="chips" id="set-type-chips" role="group" aria-label="Typ zbroi"></div>
-        <label class="check" title="Sety, których części korpusu nie da się scraftować, kupić u NPC ani nie ma ich na rynku (np. A i S grade w C1)"><input type="checkbox" id="set-unavailable"> pokaż sety bez źródła w C1 <span class="muted" id="set-unavailable-n"></span></label>
+        <input id="set-search" type="search" placeholder="Filtruj sety, np. Karmian" aria-label="Filtruj sety">
+        <select id="set-sort" aria-label="Sortowanie">
+          <option value="mix">Od najtańszego</option>
+          <option value="grade">Sortuj: grade</option>
+          <option value="name">Sortuj: nazwa</option>
+        </select>
+        <label class="check" title="Sety, których części korpusu nie da się scraftować, kupić u NPC ani nie ma ich na rynku (np. A i S grade w C1)"><input type="checkbox" id="set-unavailable"> pokaż sety bez źródła w C1 <span id="set-unavailable-n"></span></label>
       </div>
-      <div class="table-scroll">
-        <table class="grid sets-table rtable" id="sets-table" style="--cols:3">
-          <thead><tr>
-            <th>Set</th>
-            <th class="num grp-buy" title="Craft każdej części z matsów kupionych przez skup (MAX Buy)"><svg class="i" aria-hidden="true"><use href="#i-buy"/></svg> Skup</th>
-            <th class="num grp-sell" title="Craft każdej części z matsów kupionych od ręki (MIN Sell)"><svg class="i" aria-hidden="true"><use href="#i-sell"/></svg> Kupno</th>
-            <th class="num grp-shop" title="U NPC to, co sprzedaje (także Luxury Shop), reszta craft z matsów z kupna"><svg class="i" aria-hidden="true"><use href="#i-shop"/></svg> NPC + craft</th>
-          </tr></thead>
-          <tbody></tbody>
-        </table>
+      <div class="dot-key">
+        <span><i class="dot buy"></i>craft przez skup</span>
+        <span><i class="dot sell"></i>craft z kupna</span>
+        <span><i class="dot shop"></i>NPC, reszta craft</span>
+        <span class="muted">im bardziej w lewo, tym taniej</span>
       </div>
+      <div id="sets-list" class="stack"></div>
       <p class="muted small legend">
-        Trzy drogi zdobycia całego setu: craft każdej części z matsów ze skupu (MAX Buy), craft z matsów z kupna (MIN Sell),
-        albo kupno u NPC tego, co NPC sprzedaje (także Luxury Shop za kryształy), a reszta craft z matsów z kupna.
-        <span class="missing">*</span> = koszt craftu niepełny (brak cen części składników) ·
-        <span class="missing">+n bez ceny</span> = tyle części nie ma ceny tą drogą (nie wliczone). Podświetlona jest najtańsza pełna droga.
-        Sety są rozpoznawane po nazwach części (dane nie mają listy setów); na stronie setu zaznaczasz, które części liczyć.
+        <span class="missing">*</span> koszt craftu niepełny (brak cen składników) ·
+        <span class="missing">+n bez ceny</span> tyle części nie ma ceny tą drogą i nie jest wliczonych.
+        Sety dobieramy po nazwach części, a na stronie setu zaznaczasz, które liczyć.
       </p>
     </section>
-    <!-- One set: the three ways, its pieces and shopping lists (#set=<id>) -->
-    <section id="view-set" class="view hidden">
-      <button class="back" data-nav="sets">← Sety</button>
-      <div id="set-detail"></div>
-    </section>
-    <!-- Prices -->
+
+    <!-- One set, step by step (#set=<id>) -->
+    <section id="view-set" class="view hidden"><div id="set-detail" class="stack"></div></section>
+
+    <!-- Prices (#ceny) -->
     <section id="view-prices" class="view hidden">
-      <div class="results-head">
+      <div class="page-head">
         <div>
-          <h1 class="h1">Ceny</h1>
-          <p class="muted small" id="prices-meta"></p>
+          <h1 class="h1">Popraw ceny</h1>
+          <p class="muted">Najpierw to, co psuje wyliczenia. Zmiany zapisują się od razu w tej przeglądarce.</p>
         </div>
-        <div class="results-tools">
-          <input id="price-search" type="search" placeholder="Szukaj dowolnego itemu…">
-          <button id="reset-prices" class="btn ghost">Przywróć ceny z tabeli</button>
-        </div>
+        <button id="reset-prices" class="btn ghost">Przywróć ceny z tabeli</button>
       </div>
-      <p class="muted small">Zmiany zapisują się w tej przeglądarce. Puste pole = brak ceny, „≈” = cena szacowana, używana do czasu wpisania prawdziwej. Złota ramka = cena zmieniona przez Ciebie.
-        Zaznacz „w sklepie”, jeśli item można kupić u NPC — wtedy kalkulator weźmie cenę sklepu, gdy jest niższa.</p>
-      <div class="table-scroll">
-        <table class="grid" id="prices-table">
-          <thead><tr>
-            <th>Item</th><th class="num grp-buy"><svg class="i" aria-hidden="true"><use href="#i-buy"/></svg> Skup (MAX Buy)</th><th class="num grp-sell"><svg class="i" aria-hidden="true"><use href="#i-sell"/></svg> Kupno (MIN Sell)</th>
-            <th class="num hide-sm">Zmiana</th><th class="num hide-sm">Last</th><th class="num grp-shop"><svg class="i" aria-hidden="true"><use href="#i-shop"/></svg> Sklep NPC</th><th></th>
-          </tr></thead>
-          <tbody></tbody>
-        </table>
+      <div class="prices-layout">
+        <div class="stack" id="prices-side"></div>
+        <div>
+          <div class="section-title">
+            <h2>Wszystkie ceny</h2>
+            <input id="price-search" type="search" placeholder="Szukaj dowolnego itemu" aria-label="Szukaj dowolnego itemu">
+          </div>
+          <div class="table-scroll">
+            <table class="grid rtable" id="prices-table" style="--cols:2">
+              <thead><tr>
+                <th>Item</th><th class="num grp-buy" title="MAX Buy">Skup</th><th class="num grp-sell" title="MIN Sell">Kupno</th>
+                <th class="num">Zmiana</th><th class="num">Ostatnia</th><th class="num grp-shop">NPC</th><th></th>
+              </tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <p class="muted small legend">Puste pole = brak ceny. „≈” = cena szacowana, używana do czasu wpisania prawdziwej. Jasna ramka = cena zmieniona przez Ciebie.
+            Zaznacz „w sklepie”, jeśli item można kupić u NPC, wtedy kalkulator weźmie cenę sklepu, gdy jest niższa.</p>
+          <p class="muted small legend" id="prices-meta"></p>
+        </div>
       </div>
     </section>
   </main>
 
   <footer class="foot">
     Receptury: <a href="https://lineage2wiki.org/c1/recipe/" target="_blank" rel="noopener">lineage2wiki.org/c1</a>
-    · Ceny: tabela „Server: Legacy” (made by Aynix), odczytana OCR
+    · Ceny: tabela „Server: Legacy” (made by Aynix)
   </footer>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>

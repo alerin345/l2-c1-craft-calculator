@@ -25,14 +25,16 @@
     overrides: load(LS_PRICES, {}), // id -> {buy?, sell?, shop?: bool}
     modes: load(LS_MODES, {}),      // id -> "buy" | "craft"
     opts: Object.assign({ count: 1, strategy: "auto", recipeCost: false, useShop: true }, load(LS_OPTS, {})),
-    view: "catalog",
+    view: "start",
+    way: null,            // way picked on the item / set page (null = cheapest)
+    folds: new Set(),     // open collapsible panels
     shopTowns: {},        // id -> [town] where an NPC shop sells it (duals.json)
     selected: null,       // recipe id
     collapsed: new Set(),
     knownSets: [],        // data/sets.json: armor sets with a bonus {pieces, optional, bonus, shield}
   };
   const catalog = Object.assign(
-    { cat: "", grade: "", armor: "", sub: "", src: "", sort: "grade", sortDual: "cry", q: "", onlyMarket: false, onlyComplete: false, missingOpen: true },
+    { cat: "", grade: "", armor: "", sub: "", src: "", sort: "grade", sortDual: "cry", q: "", onlyMarket: false, onlyComplete: false },
     load(LS_CATALOG, {}),
   );
 
@@ -98,6 +100,10 @@
     try { await navigator.clipboard.writeText(location.href); toast("Skopiowano link z Twoimi cenami"); }
     catch { prompt("Skopiuj link:", location.href); }
   }
+  async function copyList() {
+    try { await navigator.clipboard.writeText(shoppingText); toast("Skopiowano listę zakupów"); }
+    catch { prompt("Skopiuj listę:", shoppingText); }
+  }
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const norm = (s) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
@@ -143,7 +149,6 @@
     weapon: "Broń", dual: "Duale", armor: "Zbroja", jewelry: "Biżuteria", arrow: "Strzały",
     shots: "Shoty", material: "Materiały", other: "Inne",
   };
-  const CAT_ICON = { weapon: "⚔", dual: "⚔", armor: "🛡", jewelry: "💍", arrow: "➶", shots: "✦", material: "⛏", other: "…" };
   const SUB_LABEL = {
     "sword-1h": "Miecz 1H", "sword-2h": "Miecz 2H", "blunt-1h": "Obuch 1H", "blunt-2h": "Obuch 2H",
     dagger: "Sztylet", bow: "Łuk", pole: "Drzewcowa", dualfist: "Pięści", etc: "Magiczna", dual: "Dual",
@@ -474,52 +479,52 @@
     const h = location.hash;
     const m = h.match(/r=(\d+)/);
     if (m && state.recipeById.has(Number(m[1]))) {
-      if (Number(m[1]) !== state.selected) { state.selected = Number(m[1]); state.collapsed.clear(); }
+      if (Number(m[1]) !== state.selected) { state.selected = Number(m[1]); state.collapsed.clear(); state.way = null; }
       show("item");
     } else if (h === "#ceny") show("prices");
     else if (h === "#krysztaly") show("crystals");
     else if (h === "#sety") show("sets");
-    else if (/^#set=/.test(h)) { setPageId = decodeURIComponent(h.slice(5)); show("set"); }
-    else if (/^#k=[dcbas]$/.test(h)) { crystalPage.grade = h.slice(3); show("crystal"); }
-    else {
-      if (h === "#duale") Object.assign(catalog, { cat: "dual", sub: "", armor: "" });
+    else if (/^#set=/.test(h)) {
+      const id = decodeURIComponent(h.slice(5));
+      if (id !== setPageId) { setPageId = id; state.way = null; }
+      show("set");
+    } else if (/^#k=[dcbas]$/.test(h)) { crystalPage.grade = h.slice(3); save(LS_PLAN, crystalPage); show("crystals"); }
+    else if (h === "#itemy" || h === "#duale") {
+      if (h === "#duale" && catalog.cat !== "dual") Object.assign(catalog, { cat: "dual", sub: "", armor: "" });
       show("catalog");
-    }
+    } else show("start");
     if (toTop) window.scrollTo({ top: 0 });
     toTop = false;
   }
+  const VIEWS = ["start", "catalog", "item", "crystals", "sets", "set", "prices"];
+  const VIEW_TITLE = { start: "", catalog: "Itemy", crystals: "Kryształy", sets: "Sety", prices: "Ceny" };
   function updateTabs() {
-    const tab = state.view === "crystal" ? "crystals" : state.view === "set" ? "sets" : state.view;
-    document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.nav === tab));
+    const tab = { item: "catalog", set: "sets" }[state.view] || state.view;
+    document.querySelectorAll(".tab").forEach((b) => (b.dataset.tab === tab ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
+    const t = state.view === "item" ? state.recipeById.get(state.selected)?.name && itemName(state.recipeById.get(state.selected).productId)
+      : state.view === "set" ? armorSets().find((x) => x.id === setPageId)?.name : VIEW_TITLE[state.view];
+    document.title = (t ? t + " · " : "") + "L2 C1 Craft Calculator";
   }
+  const RENDER = {
+    start: () => renderStart(), catalog: () => renderCatalog(), item: () => renderDetail(), crystals: () => renderCrystals(),
+    sets: () => renderSets(), set: () => renderSetPage(), prices: () => renderPrices(),
+  };
   function show(view) {
     state.view = view;
-    for (const v of ["catalog", "item", "crystals", "crystal", "sets", "set", "prices"]) $("#view-" + v).classList.toggle("hidden", v !== view);
-    if (view === "catalog") renderCatalog();
-    else if (view === "item") { renderDetail(); window.scrollTo({ top: 0 }); }
-    else if (view === "crystals") renderCrystals();
-    else if (view === "crystal") { renderCrystalPage(); window.scrollTo({ top: 0 }); }
-    else if (view === "sets") renderSets();
-    else if (view === "set") { renderSetPage(); window.scrollTo({ top: 0 }); }
-    else renderPrices();
+    for (const v of VIEWS) $("#view-" + v).classList.toggle("hidden", v !== view);
+    // one search box: large on the start page, in the header everywhere else
+    const slot = $(view === "start" ? "#search-hero" : "#search-top");
+    if ($("#search-wrap").parentElement !== slot) slot.appendChild($("#search-wrap"));
+    RENDER[view]();
+    if (view === "item" || view === "set") window.scrollTo({ top: 0 });
     updateTabs();
   }
-  const VIEW_HASH = { catalog: "", crystals: "#krysztaly", sets: "#sety", prices: "#ceny" };
-  const nav = (view) => go(VIEW_HASH[view] ?? "");
   const openRecipe = (id) => go("#r=" + id);
   function openProduct(pid) {
     const r = bestRecipe(String(pid));
     if (r) openRecipe(r.id);
   }
-  function rerender() {
-    if (state.view === "catalog") renderCatalog();
-    else if (state.view === "item") renderDetail();
-    else if (state.view === "crystals") renderCrystals();
-    else if (state.view === "crystal") renderCrystalPage();
-    else if (state.view === "sets") renderSets();
-    else if (state.view === "set") renderSetPage();
-    else renderPrices();
-  }
+  const rerender = () => RENDER[state.view]();
 
   // ---------- global search ----------
   function searchRecipes(q) {
@@ -649,6 +654,83 @@
     return `<button class="chip-btn ${active ? "active" : ""}" data-${attr}="${esc(value)}" ${extra}>${label}${count != null ? `<span class="cnt">${count}</span>` : ""}</button>`;
   }
 
+  const plural = (n, one, few, many) => (n === 1 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? few : many);
+  const items_ = (n) => `${fmt(n)} ${plural(n, "item", "itemy", "itemów")}`;
+  const missStar = '<span class="missing" title="brak ceny części składników, koszt zaniżony">*</span>';
+
+  /** Ingredients without any price over catalog `rows`, most needed first: [[id, number of items]]. */
+  function missingPrices(rows) {
+    const counts = new Map();
+    for (const r of rows) for (const id of r.missingIds) counts.set(id, (counts.get(id) || 0) + 1);
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  }
+  /** Cheapest complete way to get a catalog row's item: "buy" | "sell" | "shop" | null. */
+  const bestWay = (r) => cheapest([
+    ["buy", r.cost.buy.missing ? null : r.cost.buy.unit],
+    ["sell", r.cost.sell.missing ? null : r.cost.sell.unit],
+    ["shop", r.shopAvail ? r.shop : null],
+  ]);
+  const wayValue = (r, k) => (k === "shop" ? fmt(r.shop) : (r.cost[k].est ? "≈ " : "") + fmt(r.cost[k].unit));
+
+  // ---------- start ----------
+  const KIND_FACE = { weapon: "Sword of Revolution", armor: "Composite Armor", jewelry: "Aquastone Ring", material: "Crafted Leather" };
+  function renderStart() {
+    const rows = catalogRows();
+    const face = (cat) => (rows.find((r) => r.cat === cat && r.it.name === KIND_FACE[cat]) || rows.find((r) => r.cat === cat && r.it.icon))?.it;
+    const named = (n) => rows.find((r) => r.it.name === n);
+    const ex = (label, value) => (value ? `<span class="ex"><span>${label}</span><span>${value}</span></span>` : "");
+
+    const item = named("Karmian Tunic"), iw = item && bestWay(item);
+    const set = armorSets().find((s) => /^Karmian/.test(s.name));
+    const sr = set && setRows(new Map(), [set])[0];
+    const g = "c", n = 1000, cryMarket = priceFor(CRYSTAL_ID[g], "sell").value;
+    const opts = planOptions(g);
+    const cry = Math.min(cryMarket != null ? cryMarket * n : Infinity, opts.length ? solvePlan(opts, n).cost : Infinity);
+    const task = (href, it, title, text, example) => `<a class="task" href="${href}">${iconHtml(it)}<b>${title}</b>
+      <span class="muted">${text}</span>${example}</a>`;
+
+    const missing = missingPrices(rows), hit = rows.filter((r) => r.missingIds.size).length;
+    $("#start-body").innerHTML = `
+      <div class="tasks">
+        ${task("#itemy", item?.it || face("armor"), "Zrób item", "Craft albo gotowy u NPC, co wychodzi taniej", item && iw ? ex(esc(item.it.name), wayValue(item, iw)) : "")}
+        ${task("#sety", (set?.pieces[1] || set?.pieces[0])?.it || face("armor"), "Skompletuj set", "Koszt całego setu i jedna lista zakupów",
+          sr?.best ? ex(`Set ${esc(set.name)}`, (sr.total[sr.best].est ? "≈ " : "") + fmt(sr.total[sr.best].sum)) : "")}
+        ${task("#krysztaly", state.items[CRYSTAL_ID[g]], "Zdobądź kryształy", "Podaj liczbę, dostaniesz plan zakupów", isFinite(cry) ? ex(`${fmt(n)} × C`, fmt(cry)) : "")}
+      </div>
+      <h2 class="start-h">Przeglądaj według rodzaju</h2>
+      <div class="kinds">${Object.keys(CAT_LABEL).filter((c) => rows.some((r) => r.cat === c)).map((c) =>
+        `<a class="kind" href="#itemy" data-kind="${c}">${iconHtml(face(c))}<span><b>${CAT_LABEL[c]}</b><span class="muted small">${rows.filter((r) => r.cat === c).length}</span></span></a>`).join("")}</div>
+      ${missing.length ? `<div class="notice"><span><b>Brakuje ${missing.length} ${plural(missing.length, "ceny", "cen", "cen")}.</b> Przez to ${items_(hit)} ${plural(hit, "ma", "mają", "ma")} niepełny koszt.</span>
+        <a href="#ceny">Uzupełnij</a></div>` : ""}`;
+  }
+
+  /** Section an item card belongs to when the list is not sorted by a price. */
+  const ARMOR_GROUP = { chest: "Góra i zbroje pełne", onepiece: "Góra i zbroje pełne", legs: "Dół", helmet: "Hełmy", gloves: "Rękawice i buty", boots: "Rękawice i buty", shield: "Tarcze" };
+  function cardGroup(r) {
+    if (!catalog.cat) return CAT_LABEL[r.cat] || CAT_LABEL.other;
+    if (r.cat === "armor") return ARMOR_GROUP[r.sub.split("-")[0]] || "Pozostałe";
+    return SUB_LABEL[r.sub] || CAT_LABEL[r.cat];
+  }
+  const WAY_HOW = { buy: "craft, matsy przez skup", sell: "craft, matsy od ręki", shop: "gotowy u NPC" };
+  function itemCard(r, sortKey) {
+    const best = bestWay(r), main = best || "buy";
+    const alt = (k) => (k === "shop"
+      ? (r.shopAvail && r.shop != null ? `<span class="c-shop">NPC ${fmt(r.shop)}</span>` : '<span class="muted">brak u NPC</span>')
+      : `<span class="c-${k}">${k === "buy" ? "skup" : "kupno"} ${wayValue(r, k)}${r.cost[k].missing ? missStar : ""}</span>`);
+    const sub = [typeLabel(r.it), r.it.stats && statsHtml(r.it), r.recipe.kind !== "dual" && `lvl ${r.level}`,
+      r.rates.some((x) => x < 100) && `szansa ${r.rates.join("/")}%`].filter(Boolean).join(" · ");
+    const profit = r.market != null ? `<div class="alt"><span>rynek ${fmt(r.market)}</span>
+      <span class="${r.profit >= 0 ? "pos" : "neg"}">zysk ${r.cost.sell.est ? "≈ " : ""}${fmtSigned(r.profit)}${r.cost.sell.missing ? "*" : ""}</span></div>` : "";
+    const cry = r.cry && (r.cat === "dual" || sortKey === "cry") ? `<div class="alt"><span>${fmt(r.cry.qty)} kryształów ${GRADE_LABEL[r.grade]}</span>
+      <span class="${r.cryMarket == null ? "" : r.cryUnit.sell <= r.cryMarket ? "pos" : "neg"}">${r.cost.sell.est ? "≈ " : ""}${fmt(r.cryUnit.sell, 1)}${r.cost.sell.missing ? "*" : ""} za szt.</span></div>` : "";
+    return `<a class="icard" href="#r=${r.recipe.id}">
+      <span class="item-cell">${iconHtml(r.it)}<span><span class="item-name">${esc(r.it.name)} ${gradeHtml(r.grade)}</span><br><span class="item-sub">${sub}</span></span></span>
+      <span class="price c-${main}">${wayValue(r, main)}${best ? "" : missStar}</span>
+      <span class="how">${r.recipe.kind === "dual" && main !== "shop" ? "miecze i opłata u Blacksmitha" : WAY_HOW[main]}${main === "shop" && r.town ? `, ${esc(r.town)}` : ""}${best ? "" : " (niepełny koszt)"}</span>
+      <span class="alt">${["buy", "sell", "shop"].filter((k) => k !== main).map(alt).join("")}</span>${profit}${cry}
+    </a>`.replace(/<(\/?)div/g, "<$1span");
+  }
+
   function renderCatalog() {
     const all = catalogRows();
     const q = norm(catalog.q || "");
@@ -657,18 +739,14 @@
       .filter((r) => !catalog.onlyComplete || r.cost.sell.missing === 0)
       .filter((r) => !q || norm(r.it.name + " " + typeLabel(r.it)).includes(q));
 
-    // category list
     const cats = Object.keys(CAT_LABEL).filter((c) => all.some((r) => r.cat === c));
-    $("#cat-list").innerHTML = [["", "Wszystko", "★"], ...cats.map((c) => [c, CAT_LABEL[c], CAT_ICON[c]])]
-      .map(([c, label, ico]) => {
-        const n = c ? base.filter((r) => r.cat === c).length : base.length;
-        return `<button class="cat-btn ${catalog.cat === c ? "active" : ""}" data-cat="${c}"><span class="cat-ico">${ico}</span>${label}<span class="cnt">${n}</span></button>`;
-      }).join("");
+    $("#cat-list").innerHTML = chip("cat", "", "Wszystko", base.length, !catalog.cat) +
+      cats.map((c) => chip("cat", c, CAT_LABEL[c], base.filter((r) => r.cat === c).length, catalog.cat === c)).join("");
 
     const byCat = base.filter((r) => !catalog.cat || r.cat === catalog.cat);
     $("#grade-chips").innerHTML = chip("grade", "", "Każdy", null, !catalog.grade) +
       GRADES.filter((g) => all.some((r) => r.grade === g && (!catalog.cat || r.cat === catalog.cat)))
-        .map((g) => chip("grade", g, GRADE_LABEL[g], byCat.filter((r) => r.grade === g).length, catalog.grade === g, `data-g="${g}"`)).join("");
+        .map((g) => chip("grade", g, GRADE_LABEL[g], byCat.filter((r) => r.grade === g).length, catalog.grade === g)).join("");
     const byGrade = byCat.filter((r) => !catalog.grade || r.grade === catalog.grade);
 
     const armorVisible = catalog.cat === "armor";
@@ -719,94 +797,181 @@
     const sortKey = catalog.cat === "dual" ? catalog.sortDual : catalog.sort;
     rows.sort(sorters[sortKey] || sorters.grade);
 
-    $("#catalog-table").classList.toggle("show-cry", catalog.cat === "dual");
-    const incomplete = rows.filter((r) => r.cost.sell.missing).length;
     const estimated = rows.filter((r) => !r.cost.sell.missing && r.cost.sell.est).length;
     const forced = state.opts.strategy !== "auto";
-    $("#catalog-meta").textContent = `${rows.length} itemów${incomplete ? ` · ${incomplete} z niepełnym kosztem` : ""}${estimated ? ` · ${estimated} z ceną szacowaną (≈)` : ""}` +
+    $("#catalog-title").innerHTML = catalog.cat || catalog.grade
+      ? `${catalog.cat ? CAT_LABEL[catalog.cat] : "Itemy"}${catalog.grade ? " " + GRADE_LABEL[catalog.grade] : ""}` : "Wszystkie itemy";
+    $("#catalog-meta").textContent = items_(rows.length) + (estimated ? `, w tym ${estimated} z ceną szacowaną (≈)` : "") +
       (forced ? ` · półprodukty: ${state.opts.strategy === "craft" ? "craftuj wszystko" : "kupuj gotowe"}` : "");
     $("#strategy-side").value = state.opts.strategy;
-    $("#strategy-block").classList.toggle("warn", forced);
-    $("#strategy-block .strategy-warn").classList.toggle("hidden", !forced);
-    renderMissingPanel(rows);
 
-    const star = '<span class="missing" title="brak ceny części składników">*</span>';
-    const costCell = (r, col, best, sep = "") =>
-      `<td class="num ${sep}" data-label="Craft ${col === "buy" ? "skup" : "kupno"}">${r.cost[col].est ? estMark : ""}${priceTag(col, r.cost[col].unit, best === col, r.cost[col].missing ? star : "")}</td>`;
-    const shopCell = (r, best) => r.shopAvail
-      ? `<td class="num sep" data-label="NPC">${priceTag("shop", r.shop, best === "shop")}${r.town ? `<div class="town">${esc(r.town)}</div>` : ""}</td>`
-      : `<td class="num sep" data-label="NPC" title="${r.shop ? `Nie ma w sklepie NPC (cena bazowa ${fmt(r.shop)})` : "Nie ma w sklepie NPC"}"><span class="p na">nie ma</span></td>`;
-    $("#catalog-table tbody").innerHTML = rows.map((r) => {
-      const profitCls = r.profit == null ? "muted" : r.profit >= 0 ? "pos" : "neg";
-      // cheapest way to get one: craft via skup / craft via kupno (complete costs only) / NPC shop
-      const best = cheapest([
-        ["buy", r.cost.buy.missing ? null : r.cost.buy.unit],
-        ["sell", r.cost.sell.missing ? null : r.cost.sell.unit],
-        ["shop", r.shopAvail ? r.shop : null],
-      ]);
-      return `<tr data-open="${r.recipe.id}" tabindex="0">
-        <td class="rt-main"><div class="item-cell">${iconHtml(r.it)}
-          <div><div class="item-name">${esc(r.it.name)} ${gradeHtml(r.grade)}</div>
-          <div class="item-sub">${esc(typeLabel(r.it))}${r.it.stats ? " · " + statsHtml(r.it) : ""}${r.rates.some((x) => x < 100) ? ` · szansa ${r.rates.join("/")}%` : ""}</div></div>
-        </div></td>
-        <td class="num hide-sm muted">${r.recipe.kind === "dual" ? "BS" : r.level}</td>
-        ${costCell(r, "buy", best, "sep")}
-        ${costCell(r, "sell", best)}
-        ${shopCell(r, best)}
-        <td class="num" data-label="Rynek">${r.market != null ? fmt(r.market) : '<span class="muted">—</span>'}</td>
-        <td class="num sep ${profitCls}" data-label="Zysk">${r.profit != null ? (r.cost.sell.est ? "≈ " : "") + fmtSigned(r.profit) + (r.cost.sell.missing ? "*" : "") : "—"}</td>
-        ${cryCells(r)}
-      </tr>`;
-    }).join("") || `<tr><td colspan="9" class="empty-row">Brak itemów dla wybranych filtrów. <button class="link-btn" id="clear-filters-inline">Wyczyść filtry</button></td></tr>`;
+    const hit = rows.filter((r) => r.missingIds.size).length;
+    $("#missing-panel").innerHTML = hit ? `<div class="notice"><span><b>${items_(hit)} z niepełnym kosztem.</b> Brakuje ceny części składników.</span><a href="#ceny">Uzupełnij ceny</a></div>` : "";
 
-    const active = [catalog.cat, catalog.grade, catalog.armor, catalog.src, catalog.sub, catalog.onlyMarket, catalog.onlyComplete].filter(Boolean).length;
+    const cards = (list) => `<div class="cards-grid">${list.map((r) => itemCard(r, sortKey)).join("")}</div>`;
+    let html;
+    if (!rows.length) html = `<p class="panel muted">Brak itemów dla wybranych filtrów. <button class="link-btn" id="clear-filters-inline">Wyczyść filtry</button></p>`;
+    else if (sortKey !== "grade") html = `<div class="cgroup">${cards(rows)}</div>`;
+    else {
+      const groups = new Map();
+      const order = (r) => (catalog.cat ? SUB_ORDER.indexOf(r.sub) : cats.indexOf(r.cat));
+      for (const r of rows.slice().sort((a, b) => groupRank(a, order) - groupRank(b, order))) {
+        const k = cardGroup(r);
+        if (!groups.has(k)) groups.set(k, []);
+        groups.get(k).push(r);
+      }
+      html = [...groups].map(([t, list]) => `<section class="cgroup">${groups.size > 1 ? `<h2>${esc(t)}</h2>` : ""}${cards(list)}</section>`).join("");
+    }
+    $("#catalog-list").innerHTML = html;
+
+    const active = [catalog.cat, catalog.grade, catalog.armor, catalog.src, catalog.sub, catalog.onlyMarket, catalog.onlyComplete, catalog.q].filter(Boolean).length;
     const summary = [catalog.cat && CAT_LABEL[catalog.cat], catalog.grade && GRADE_LABEL[catalog.grade],
-      catalog.armor && ARMOR_TYPES[catalog.armor], catalog.src && SRC_LABEL[catalog.src], catalog.sub && subLabel(catalog.sub)].filter(Boolean).join(" · ");
-    $("#filters-toggle").innerHTML = `Filtry${active ? `<span class="cnt">${esc(summary || active)}</span>` : ""} ${$("#filters").classList.contains("open") ? "▴" : "▾"}`;
+      catalog.armor && ARMOR_TYPES[catalog.armor], catalog.src && SRC_LABEL[catalog.src], catalog.sub && subLabel(catalog.sub)].filter(Boolean).join(", ");
+    $("#filters-toggle").textContent = `Filtry${active ? `: ${summary || active}` : ""}`;
     $("#only-market").checked = catalog.onlyMarket;
     $("#only-complete").checked = catalog.onlyComplete;
     $("#catalog-sort").value = sortKey;
     if (document.activeElement !== $("#catalog-search")) $("#catalog-search").value = catalog.q || "";
-    // keep the URL and header tab in step with the dual filter (sidebar can switch it too)
-    const want = catalog.cat === "dual" ? "#duale" : "";
-    if (location.hash !== want && (location.hash === "" || location.hash === "#duale")) {
-      history.replaceState(null, "", want || location.pathname + location.search);
-    }
-    updateTabs();
+    // keep the URL in step with the dual filter
+    const want = catalog.cat === "dual" ? "#duale" : "#itemy";
+    if (location.hash !== want && (location.hash === "#itemy" || location.hash === "#duale")) history.replaceState(null, "", want);
     save(LS_CATALOG, catalog);
   }
-
-  function cryCells(r) {
-    if (!r.cry) return `<td class="num col-cry muted" data-label="Cry">—</td><td class="num col-cry muted" data-label="Cena / cry">—</td>`;
-    const u = r.cryUnit, m = r.cryMarket, star = r.cost.sell.missing ? "*" : "";
-    const cls = m == null ? "" : u.sell <= m ? "pos" : "neg";
-    const title = `skup: ${fmt(u.buy, 1)} / cry · kupno: ${fmt(u.sell, 1)} / cry` +
-      (m != null ? ` · ${itemName(r.cry.id)} na rynku: ${fmt(m)}` : ` · brak ceny ${itemName(r.cry.id)}`);
-    return `<td class="num col-cry" data-label="Cry">${fmt(r.cry.qty)}${gradeHtml(r.grade)}</td>
-      <td class="num col-cry ${cls}" data-label="Cena / cry" title="${esc(title)}">${r.cost.sell.est ? estMark : ""}${fmt(u.sell, 1)}${star}</td>`;
+  /** Order of card sections: armor by body slot, everything else by category or type. */
+  function groupRank(r, order) {
+    if (catalog.cat !== "armor") return order(r);
+    return Object.values(ARMOR_GROUP).indexOf(cardGroup(r));
   }
 
-  function renderMissingPanel(rows) {
-    const counts = new Map();
-    for (const r of rows) for (const id of r.missingIds) counts.set(id, (counts.get(id) || 0) + 1);
-    const limit = matchMedia("(max-width: 640px)").matches ? 4 : 12;
-    const top = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, limit);
-    const box = $("#missing-panel");
-    if (!top.length) { box.innerHTML = ""; return; }
-    const affected = rows.filter((r) => r.missingIds.size).length;
-    box.innerHTML = `<details class="missing-box" ${catalog.missingOpen ? "open" : ""}>
-      <summary><b>Uzupełnij brakujące ceny</b> — ${affected} z ${rows.length} itemów ma niepełny koszt.
-        <span class="muted">Najczęściej brakuje:</span></summary>
-      <div class="missing-grid">
-        ${top.map(([id, n]) => `<label class="missing-item">
-          ${iconHtml(state.items[id])}
-          <span class="mi-name">${esc(itemName(id))}<span class="muted small">potrzebny w ${n} ${n === 1 ? "itemie" : "itemach"}</span></span>
-          <input class="price-input" type="number" min="0" inputmode="numeric" placeholder="cena" data-both="${id}" aria-label="Cena ${esc(itemName(id))}">
-        </label>`).join("")}
-      </div>
-      <p class="muted small">Wpisana cena trafia do obu kolumn (skup i kupno). Szczegóły i edycja: zakładka <a href="#ceny">Ceny</a>.</p>
-    </details>`;
+  // ---------- steps shared by the item and set pages ----------
+  /** Numbered step panels; empty ones are skipped and do not take a number. */
+  function steps(list) {
+    let n = 0;
+    return list.filter((s) => s && s[1]).map(([title, body]) =>
+      `<section class="panel"><div class="step-h"><span class="step-n">${++n}</span><h2>${title}</h2></div>${body}</section>`).join("");
   }
+  /** Ways to get something, as a pick-one list with bars: [{k, kind, t, d, v, est, mark, off}]. */
+  function waysHtml(ways, cur, best) {
+    const top = Math.max(1, ...ways.map((w) => (w.off ? 0 : w.v || 0)));
+    return `<div class="ways" role="group" aria-label="Droga">${ways.map((w) => `<button type="button" class="way ${w.kind} ${cur === w.k ? "on" : ""}" data-way="${w.k}" aria-pressed="${cur === w.k}" ${w.off ? "disabled" : ""}>
+      <span class="rd"></span>
+      <span class="wt"><b>${w.t}</b>${best === w.k ? '<span class="badge">najtaniej</span>' : ""}<small>${w.d}</small></span>
+      <span class="bar">${w.off ? "" : `<i style="width:${((w.v || 0) / top * 100).toFixed(1)}%"></i>`}</span>
+      <span class="wv">${w.off ? "—" : (w.est ? estMark : "") + fmt(w.v) + (w.mark || "")}</span>
+    </button>`).join("")}</div>`;
+  }
+
+  const roundUp = (v) => fmtQty(Math.ceil(v * 100 - 1e-6) / 100);
+  /** Materials actually bought for crafting `entries` [{recipe, mult (crafts)}] in one column: id -> qty. */
+  function boughtItems(entries, col, memo) {
+    const list = new Map();
+    const visit = (ings, mult) => {
+      for (const ing of ings) {
+        if (!includeIngredient(ing.id)) continue;
+        const r = evalItem(ing.id, col, memo), q = ing.qty * mult;
+        if (r.decision === "craft") visit(r.recipe.ingredients, q / r.recipe.productQty / (r.recipe.rate / 100));
+        else list.set(ing.id, (list.get(ing.id) || 0) + q);
+      }
+    };
+    for (const en of entries) visit(en.recipe.ingredients, en.mult);
+    return list;
+  }
+  /** Intermediates to craft for `entries`, each one after the things it is made of: id -> qty. */
+  function craftedItems(entries, col, memo) {
+    const list = new Map();
+    const visit = (ings, mult) => {
+      for (const ing of ings) {
+        if (!includeIngredient(ing.id)) continue;
+        const r = evalItem(ing.id, col, memo), q = ing.qty * mult;
+        if (r.decision !== "craft") continue;
+        visit(r.recipe.ingredients, q / r.recipe.productQty / (r.recipe.rate / 100));
+        list.set(ing.id, (list.get(ing.id) || 0) + q);
+      }
+    };
+    for (const en of entries) visit(en.recipe.ingredients, en.mult);
+    return list;
+  }
+
+  const BUY_TITLE = { buy: "Wystaw zlecenia skupu", sell: "Kup z rynku od ręki" };
+  /** Group for buying a finished item in its NPC shop; a Luxury Shop price is listed as crystals to collect. */
+  function npcGroups(list) { // [{id, qty}]
+    const groups = new Map(), lux = new Map();
+    for (const { id, qty } of list) {
+      const t = chosenTown(id);
+      if (t?.lux) {
+        for (const c of t.lux) lux.set(c.id, (lux.get(c.id) || 0) + c.qty * qty);
+        continue;
+      }
+      const key = t?.town || "";
+      if (!groups.has(key)) groups.set(key, { title: `Kup u NPC${key ? `: ${key}` : ""}`, kind: "shop", rows: [] });
+      groups.get(key).rows.push({ id, qty, unit: shopPrice(id), src: "shop" });
+    }
+    const out = [...groups.values()];
+    if (lux.size) {
+      out.unshift({ title: "Zdobądź na wymianę w Luxury Shop", kind: "shop",
+        rows: [...lux].map(([id, qty]) => ({ id, qty, unit: id === ADENA_ID ? 1 : crystalUnit(id), src: "lux" })) });
+    }
+    return out;
+  }
+  /** Shopping groups for the materials in `bought` (id -> qty), by where they are bought. */
+  function matGroups(bought, col, memo) {
+    const market = { title: BUY_TITLE[col], kind: col, rows: [] };
+    const none = { title: "Bez ceny, wpisz ją", kind: "none", rows: [] };
+    const fee = { title: "Opłata w adenie", kind: "none", rows: [] };
+    const npc = [];
+    for (const [id, qty] of bought) {
+      const r = evalItem(id, col, memo);
+      if (id === ADENA_ID) fee.rows.push({ id, qty, unit: 1, src: "adena" });
+      else if (r.decision === "missing") none.rows.push({ id, qty, unit: null, src: "missing" });
+      else if (r.price.source === "shop") npc.push({ id, qty });
+      else market.rows.push({ id, qty, unit: r.unit, src: r.price.source, est: r.price.est, col });
+    }
+    return [none, market, ...npcGroups(npc), fee].filter((g) => g.rows.length);
+  }
+
+  const sumOf = (g) => g.rows.reduce((s, r) => s + (r.unit || 0) * r.qty, 0);
+  const unitFmt = (v) => fmt(v, v < 10 ? 2 : 0);
+  let shoppingText = ""; // plain text of the list on screen, for the copy button
+  /** The shopping list of the chosen way, grouped by where to buy; prices stay editable. */
+  function buyHtml(groups, title) {
+    const total = groups.reduce((s, g) => s + sumOf(g), 0);
+    const est = groups.some((g) => g.rows.some((r) => r.est)), miss = groups.some((g) => g.rows.some((r) => r.unit == null));
+    shoppingText = `${title}\n` + groups.map((g) => `\n${g.title}\n` + g.rows.map((r) =>
+      `${roundUp(r.qty)} × ${itemName(r.id)}${r.unit == null ? " (brak ceny)" : ` po ${r.est ? "≈ " : ""}${unitFmt(r.unit)} = ${fmt(r.unit * r.qty)}`}`).join("\n")).join("\n") + `\n\nRazem: ${est ? "≈ " : ""}${fmt(total)}`;
+    const row = (r) => {
+      const grade = Object.keys(CRYSTAL_ID).find((k) => CRYSTAL_ID[k] === r.id);
+      const craftable = state.byProduct.has(r.id);
+      const name = r.src === "lux" && grade ? `<a href="#k=${grade}">${esc(itemName(r.id))}</a>`
+        : craftable ? `<a href="#r=${bestRecipe(r.id).id}">${esc(itemName(r.id))}</a>` : esc(itemName(r.id));
+      const price = r.src === "missing" ? "" : r.src === "adena" ? "" : r.est ? ` po <span title="${esc(estTitle(r.est))}">≈ ${unitFmt(r.unit)}</span>`
+        : r.src === "shop" || r.src === "lux" ? ` po ${unitFmt(r.unit)}`
+          : ` po <span class="editable" ${editAttrs(r.id, r.col)}>${unitFmt(r.unit)}</span>${r.src === "fallback" ? ` (z ceny ${r.col === "buy" ? "kupna" : "skupu"})` : ""}`;
+      return `<div class="mat">${iconHtml(state.items[r.id])}<div>${name}<div class="q">${roundUp(r.qty)} szt.${price}</div>${r.src === "shop" ? townPick(r.id) : ""}</div>
+        ${r.src === "missing" ? `<input class="price-input" type="number" min="0" inputmode="numeric" placeholder="cena" data-both="${esc(r.id)}" aria-label="Cena ${esc(itemName(r.id))}">`
+          : `<span class="sum">${r.est ? estMark : ""}${fmt(r.unit * r.qty)}</span>`}</div>`;
+    };
+    return `<div class="buy-groups">${groups.map((g) => `<div>
+        <h3 class="${g.kind === "none" ? "" : "c-" + g.kind}"><span>${esc(g.title)}</span>${g.rows.every((r) => r.unit == null) ? "" : `<span>${g.rows.some((r) => r.est) ? "≈ " : ""}${fmt(sumOf(g))}</span>`}</h3>
+        <div class="mats">${g.rows.slice().sort((a, b) => (b.unit || 0) * b.qty - (a.unit || 0) * a.qty).map(row).join("")}</div></div>`).join("") || '<p class="muted">Nic nie trzeba kupować.</p>'}</div>
+      <div class="step-foot"><span class="tot">Razem <b>${est ? "≈ " : ""}${fmt(total)}</b>${miss ? missStar : ""}</span>
+        <button class="btn primary" data-copy-list>Kopiuj listę zakupów</button></div>`;
+  }
+  const townPick = (id) => ((shopTowns(id) || []).length > 1 ? townSelect(id) : "");
+
+  /** Rows "Cord, 96 szt.: 120 Thread, 9,6 Steel" for the intermediates. */
+  function semiHtml(crafted) {
+    return [...crafted].map(([id, qty]) => {
+      const rec = bestRecipe(id), k = qty / rec.productQty / (rec.rate / 100);
+      const mode = state.modes[id];
+      return `<div class="mat">${iconHtml(state.items[id])}<div><a href="#r=${rec.id}">${esc(itemName(id))}</a>
+        <div class="q">${rec.ingredients.filter((i) => includeIngredient(i.id)).map((i) => `${roundUp(i.qty * k)} ${esc(itemName(i.id))}`).join(", ")}${rec.rate < 100 ? ` · szansa ${rec.rate}%` : ""}</div></div>
+        <button class="mode-btn ${mode || ""}" data-mode="${id}" title="auto: co taniej; craft: zawsze craftuj; kup: zawsze kupuj gotowy">${mode === "craft" ? "zawsze craft" : "auto"}</button>
+        <span class="sum">${roundUp(qty)} szt.</span></div>`;
+    }).join("");
+  }
+  /** A collapsible panel whose open state survives re-rendering. */
+  const fold = (key, title, note, body) => `<details class="panel" data-fold="${key}" ${state.folds.has(key) ? "open" : ""}>
+    <summary><h2>${title}</h2><span class="muted">${note}</span></summary>${body}</details>`;
 
   // ---------- detail ----------
   function renderDetail() {
@@ -814,201 +979,117 @@
     const recipe = state.recipeById.get(state.selected);
     if (!recipe) { box.innerHTML = ""; return; }
 
-    const prod = state.items[recipe.productId] || { name: recipe.name };
-    const variants = (state.byProduct.get(recipe.productId) || []).slice().sort((a, b) => a.rate - b.rate);
+    const pid = recipe.productId, prod = state.items[pid] || { name: recipe.name };
+    const variants = (state.byProduct.get(pid) || []).slice().sort((a, b) => a.rate - b.rate);
     const count = Math.max(1, Number(state.opts.count) || 1);
     const memo = new Map();
     const cost = { buy: craftCost(recipe, "buy", memo), sell: craftCost(recipe, "sell", memo) };
     const outQty = recipe.productQty * count;
-    const crafts = count;
-    const pm = state.market[recipe.productId];
-    const prodBuy = marketPrice(recipe.productId, "buy");
-    const prodSell = marketPrice(recipe.productId, "sell");
-    const shop = shopPrice(recipe.productId);
-    const usedIn = [...(state.usedIn.get(recipe.productId) || [])].map((id) => state.items[id]).filter(Boolean)
+    const pm = state.market[pid];
+    const prodBuy = marketPrice(pid, "buy"), prodSell = marketPrice(pid, "sell");
+    const shopAvail = inShop(pid) && shopPrice(pid) != null, shop = shopAvail ? shopPrice(pid) : null;
+    const town = chosenTown(pid);
+    const dual = recipe.kind === "dual";
+    const usedIn = [...(state.usedIn.get(pid) || [])].map((id) => state.items[id]).filter(Boolean)
       .sort((a, b) => a.name.localeCompare(b.name));
     const missing = new Set([...collectMissing(recipe, "buy", memo), ...collectMissing(recipe, "sell", memo)]);
-
     const estimated = new Set([...collectEstimated(recipe, "buy", memo), ...collectEstimated(recipe, "sell", memo)]);
 
-    // cheapest way to get one: craft (mats via skup / kupno) or the NPC shop
-    const unit = cost.sell.unit, unitB = cost.buy.unit;
-    const shopAvail = inShop(recipe.productId);
-    const town = chosenTown(recipe.productId);
-    const ways = [["buy", cost.buy.missing ? null : unitB], ["sell", cost.sell.missing ? null : unit], ["shop", shopAvail ? shop : null]];
-    const best = cheapest(ways);
-    const WAY_LABEL = { buy: "craft z matsów ze skupu", sell: "craft z matsów z kupna", shop: "kupno u NPC" };
+    const best = cheapest([["buy", cost.buy.missing ? null : cost.buy.unit], ["sell", cost.sell.missing ? null : cost.sell.unit], ["shop", shop]]);
+    const way = state.way && (state.way !== "shop" || shopAvail) ? state.way : best || "buy";
+    const value = way === "shop" ? shop : cost[way].unit, isEst = way !== "shop" && !!cost[way].est, isMiss = way !== "shop" && !!cost[way].missing;
+    const verb = dual ? "Złóż dual" : "Craft";
+    const ways = [
+      { k: "buy", kind: "buy", t: `${verb}, matsy przez skup`, d: "wystawiasz zlecenia i czekasz (MAX Buy)", v: cost.buy.unit, est: cost.buy.est, mark: cost.buy.missing ? missStar : "" },
+      { k: "sell", kind: "sell", t: `${verb}, matsy od ręki`, d: "kupujesz od razu z rynku (MIN Sell)", v: cost.sell.unit, est: cost.sell.est, mark: cost.sell.missing ? missStar : "" },
+      { k: "shop", kind: "shop", t: "Gotowy u NPC", v: shop, off: !shopAvail,
+        d: !shopAvail ? "nie ma w sklepie" : town ? esc(townLabel(town)) + (town.lux ? "" : `, ${rateText(town)}`) : "sklep w mieście" },
+    ];
 
-    // verdict
-    let verdict;
-    const approx = estimated.size ? " (szacunkowo)" : "";
-    if (missing.size) {
-      verdict = `<div class="verdict warn-v">
-        <div class="v-title">Koszt niepełny — brakuje ${missing.size} ${missing.size === 1 ? "ceny" : "cen"}</div>
-        <div class="v-sub">Wpisz ceny poniżej (liczone są jako 0, więc koszt jest zaniżony).</div>
-        <div class="missing-grid">${[...missing].map((id) => `<label class="missing-item">${iconHtml(state.items[id])}
-          <span class="mi-name">${esc(itemName(id))}</span>
-          <input class="price-input" type="number" min="0" inputmode="numeric" placeholder="cena" data-both="${id}"></label>`).join("")}</div>
-      </div>`;
-    } else if (best === "shop") {
-      verdict = `<div class="verdict shop-v">
-        <div class="v-title">Taniej kupić u NPC${approx}</div>
-        <div class="v-sub">Sklep NPC${town ? ` (${esc(townLabel(town))})` : ""} <b>${fmt(shop)}</b> — craft kosztuje
-          ${fmt(unitB)} (skup) / ${fmt(unit)} (kupno).${prodSell != null ? ` Rynek ${fmt(prodSell)} → <b>${fmtSigned(prodSell - shop)}</b> / szt. przy odsprzedaży.` : ""}</div>
-      </div>`;
-    } else if (prodSell != null) {
-      const diff = prodSell - unit, pct = unit > 0 ? diff / unit * 100 : 0;
-      const diffB = prodSell - unitB;
-      const [cls, title] = diff >= 0 ? ["good-v", "Craft się opłaca"]
-        : diffB >= 0 ? ["warn-v", "Opłaca się tylko przy matsach ze skupu"]
-          : ["bad-v", "Taniej kupić gotowy"];
-      verdict = `<div class="verdict ${cls}">
-        <div class="v-title">${title}${approx}</div>
-        <div class="v-sub">${best ? `Najtaniej: ${WAY_LABEL[best]}, <b>${fmt(ways.find((w) => w[0] === best)[1])}</b> / szt. ` : ""}Rynek ${fmt(prodSell)} vs koszt craftu ${fmt(unit)} (kupno matsów) →
-          <b>${fmtSigned(diff)}</b> / szt. (${fmtSigned(pct).replace(/\s/g, "")}%).
-          Przy matsach ze skupu: <b>${fmtSigned(diffB)}</b> / szt.</div>
-      </div>`;
+    const toolbar = `<div class="toolbar">
+      ${variants.length > 1 ? `<span class="seg" role="group" aria-label="Wariant receptury">${variants.map((v) =>
+        `<button class="chip-btn ${v.id === recipe.id ? "active" : ""}" data-recipe="${v.id}">szansa ${v.rate}%</button>`).join("")}</span>` : ""}
+      <label class="stepper">Ile craftów
+        <button class="step" data-step="-1" aria-label="mniej">−</button>
+        <input type="number" id="count" min="1" value="${count}">
+        <button class="step" data-step="1" aria-label="więcej">+</button>
+      </label>
+      <label>Półprodukty
+        <select id="strategy">
+          <option value="auto" ${state.opts.strategy === "auto" ? "selected" : ""}>auto (taniej)</option>
+          <option value="craft" ${state.opts.strategy === "craft" ? "selected" : ""}>craftuj wszystko</option>
+          <option value="buy" ${state.opts.strategy === "buy" ? "selected" : ""}>kupuj gotowe</option>
+        </select>
+      </label>
+      <label class="check"><input type="checkbox" id="opt-shop" ${state.opts.useShop ? "checked" : ""}> matsy od NPC, gdy taniej</label>
+      <label class="check"><input type="checkbox" id="opt-recipe" ${state.opts.recipeCost ? "checked" : ""}> wlicz recepturę</label>
+    </div>`;
+    const warn = missing.size ? `<p class="note-warn"><b>Brakuje ${missing.size} ${plural(missing.size, "ceny", "cen", "cen")}.</b> Liczymy je jako 0, więc koszt craftu jest zaniżony. Wpisz je niżej.</p>` : "";
+
+    let groups, make = null, semis = "";
+    if (way === "shop") {
+      groups = npcGroups([{ id: pid, qty: outQty }]);
+      if (town?.lux) make = [`Wymień na ${esc(prod.name)}`, `<p>Oddaj ${esc(luxText(town.lux))}${outQty > 1 ? ` za sztukę` : ""}. Miejsce: ${esc(town.town)}.</p>
+        <p class="muted small">Cena kryształów: ${esc(luxCryText(town.lux))}</p>`];
     } else {
-      verdict = `<div class="verdict neutral-v">
-        <div class="v-title">Brak ceny rynkowej produktu</div>
-        <div class="v-sub">Wpisz, za ile sprzedaje się ${esc(prod.name)}, żeby policzyć zysk:
-          <input class="price-input" type="number" min="0" inputmode="numeric" placeholder="cena" data-both="${recipe.productId}"></div>
-      </div>`;
+      const entry = [{ recipe, mult: count }];
+      groups = matGroups(boughtItems(entry, way, memo), way, memo);
+      semis = semiHtml(craftedItems(entry, way, memo));
+      const ings = recipe.ingredients.filter((i) => includeIngredient(i.id)).map((i) => `${fmtQty(i.qty * count)} ${esc(itemName(i.id))}`).join(", ");
+      make = [dual ? "Połącz miecze u Blacksmitha" : `Zrób ${esc(prod.name)}`, `<p>${ings}.</p>
+        <p class="muted">${dual ? "Dwa miecze i opłata w adenie dają gotowy dual." : `Szansa ${recipe.rate}%, Create Item poziom ${recipe.level}, ${recipe.mp} MP.`}${recipe.productQty > 1 || count > 1 ? ` ${count} × craft daje ${fmtQty(outQty)} szt.` : ""}${recipe.rate < 100
+          ? ` Cena za sztukę uwzględnia nieudane próby, lista zakupów jest na ${count} ${plural(count, "próbę", "próby", "prób")}.` : ""}</p>${questNote(recipe)}`];
     }
+    const estBox = way !== "shop" && estimated.size ? estimateCard(recipe, estimated, cost, prodSell, shop, memo) : "";
 
-    const estBox = estimated.size ? estimateCard(recipe, estimated, cost, prodSell, shopAvail ? shop : null, memo) : "";
+    // what to do with the product: sell it or crystallize it
+    const profit = prodSell != null ? prodSell - value : null;
+    const mprice = (col, v) => (v != null ? `<b><span class="editable" ${editAttrs(pid, col)}>${fmt(v)}</span></b>` : "<b>—</b>");
+    const sell = `<div><h3>Sprzedaż</h3>
+      ${prodSell != null ? `<div class="row">Rynek (MIN Sell) ${mprice("sell", prodSell)}</div>
+        <div class="row">Zysk przy wybranej drodze <b class="${profit >= 0 ? "pos" : "neg"}">${isEst ? "≈ " : ""}${fmtSigned(profit)}${value > 0 ? ` (${profit > 0 ? "+" : ""}${fmt(profit / value * 100)}%)` : ""}${isMiss ? "*" : ""}</b></div>`
+        : `<label class="row">Za ile sprzedajesz? Policzymy zysk <input class="price-input" type="number" min="0" inputmode="numeric" placeholder="cena" data-both="${pid}" aria-label="Cena ${esc(prod.name)}"></label>`}
+      <div class="row">Skup (MAX Buy) ${mprice("buy", prodBuy)}</div>
+      ${pm?.last != null ? `<div class="row">Ostatnia cena <b>${fmt(pm.last)}</b></div>` : ""}
+      ${basePrice(pid) ? `<div class="row">NPC odkupi za <b>${fmt(basePrice(pid) / 2)}</b></div>` : ""}</div>`;
 
-    // one tile per way to get the item, the cheapest one marked
-    const badge = (k) => (best === k ? `<span class="badge ${k}">najtaniej</span>` : "");
-    const profitLine = (v) => (prodSell != null
-      ? `<div class="s">zysk vs rynek <b class="${prodSell - v >= 0 ? "pos" : "neg"}">${fmtSigned(prodSell - v)}</b> / szt.</div>` : "");
-    const craftTile = (col) => {
-      const c = cost[col];
-      return `<div class="tile ${col} ${best === col ? "best" : ""}">${badge(col)}
-        <div class="t c-${col}">${ico(col)}Craft · ${col === "buy" ? "skup" : "kupno"}</div>
-        <div class="v">${c.est ? estMark : ""}${fmt(c.unit)}${c.missing ? '<span class="missing">*</span>' : ""} <small>/ szt.</small></div>
-        ${profitLine(c.unit)}
-        <div class="s">matsy ${col === "buy" ? "przez skup (MAX Buy)" : "od ręki (MIN Sell)"} · ${crafts}× craft → ${fmtQty(outQty)} szt. = <b>${fmt(c.batch * crafts)}</b></div>
-      </div>`;
-    };
-    const sellToNpc = basePrice(recipe.productId) ? fmt(basePrice(recipe.productId) / 2) : "—";
-    const shopTile = `<div class="tile shop ${best === "shop" ? "best" : ""}">${badge("shop")}
-      <div class="t c-shop">${ico("shop")}Kup u NPC</div>
-      ${shopAvail
-        ? `<div class="v">${fmt(shop)}</div>
-           <div class="s">${town ? `${esc(townLabel(town))} · ` : ""}${town?.lux ? `1 cry = ${esc(luxCryText(town.lux))}` : town ? rateText(town) : ""}</div>${profitLine(shop)}`
-        : `<div class="v na">nie ma w sklepie</div>`}
-      <div class="s">sprzedaż do NPC <b>${sellToNpc}</b></div>
-    </div>`;
-    const prodTile = `<div class="tile prod">
-      <div class="t" style="color:var(--gold)">Rynek gotowego</div>
-      <div class="v">${fmt(prodSell)}</div>
-      <div class="s">wystawiony najtaniej (MIN Sell)</div>
-      <div class="s">skup (MAX Buy) <b>${fmt(prodBuy)}</b>${pm?.last != null ? ` · ostatnio <b>${fmt(pm.last)}</b>` : ""}</div>
-    </div>`;
-
-    // the ways on one scale, gold line = market price
-    const bars = ways.filter(([k, v]) => v != null || (k !== "shop" && cost[k].missing));
-    const top = Math.max(prodSell || 0, ...bars.map(([k, v]) => v ?? cost[k].unit)) || 1;
-    const scale = bars.length >= 2 ? `<div class="scale">
-      <div class="muted small">Porównanie na jednej skali${prodSell != null ? ` · złota kreska = rynek ${fmt(prodSell)}` : ""}</div>
-      ${bars.map(([k, v]) => {
-        const val = v ?? cost[k].unit;
-        return `<div class="bar-row ${best === k ? "best" : ""}">
-          <span class="c-${k}">${ico(k)} ${k === "shop" ? "NPC" : `Craft · ${k === "buy" ? "skup" : "kupno"}`}</span>
-          <div class="track"><div class="fill ${k}" style="width:${(val / top * 100).toFixed(1)}%"></div>
-            ${prodSell != null ? `<div class="mline" style="left:${(prodSell / top * 100).toFixed(1)}%"></div>` : ""}</div>
-          <span class="num">${k !== "shop" && cost[k].est ? estMark : ""}${best === k ? `<b>${fmt(val)}</b>` : fmt(val)}${v == null ? '<span class="missing">*</span>' : ""}</span>
-        </div>`;
-      }).join("")}
-    </div>` : "";
-    const cryCard = crystalCard(prod, cost);
-
+    const cat = prod.cat && CAT_LABEL[prod.cat] ? prod.cat : "", grade = prod.grade || "none";
+    const set = armorSets().find((s) => s.pieces.some((p) => p.it.id === pid && !p.alt) && setAvailable(s));
+    const info = [esc(typeLabel(prod)), statsHtml(prod), prodInfo(recipe, dual)].filter(Boolean).join(" · ");
     box.innerHTML = `
-      <button class="btn ghost share-btn" data-copy-link title="Link z tą stroną i Twoimi cenami (?ceny=…)">🔗 Kopiuj link z cenami</button>
+      <div class="crumbs"><span><a href="#">Start</a> / <a href="#itemy" data-kind="${cat}" data-kgrade="${cat && GRADES.includes(grade) ? grade : ""}">${cat ? CAT_LABEL[cat] : "Itemy"}${cat ? ` ${GRADE_LABEL[grade] || ""}` : ""}</a> / ${esc(prod.name)}</span>
+        <button class="link-btn" data-copy-link title="Link z tą stroną i Twoimi cenami (?ceny=…)">Kopiuj link z cenami</button></div>
       <div class="detail-head">
         ${iconHtml(prod, "lg")}
-        <div class="dh-main">
-          <h1 class="h1">${esc(prod.name)} ${gradeHtml(prod.grade)}</h1>
-          <div class="info">${prod.cat ? `<span class="pill">${esc(CAT_LABEL[prod.cat] || "")}</span>${prod.sub && !["material", "arrow", "etcitem"].includes(prod.sub) ? `<span class="pill">${esc(typeLabel(prod))}</span>` : ""}` : ""}
-            ${prod.stats ? `<span class="stats">${statsHtml(prod)}</span>` : ""}</div>
-          <div class="info muted">${recipe.kind === "dual"
-            ? `Blacksmith (multisell z lineage2wiki C1): 2 miecze + adena · miecze ze sklepu NPC z narzutem miasta (np. Giran 10%; miasto zmienisz w „Ceny składników”)`
-            : `${esc(recipe.name)} · Create Item lvl ${recipe.level} · ${recipe.mp} MP${recipe.productQty > 1 ? ` · ${recipe.productQty} szt. z craftu` : ""}`}</div>
-        </div>
+        <div class="dh-main"><h1 class="h1">${esc(prod.name)} ${gradeHtml(prod.grade)}</h1>
+          <div class="info">${info}${set ? ` · część setu <a href="${setHref(set)}">${esc(set.name)}</a>` : ""}</div></div>
+        <div class="dh-total"><span>${best === way ? "Najtaniej" : "Wybrana droga"}, za sztukę</span><div class="c-${way}">${isEst ? "≈ " : ""}${fmt(value)}${isMiss ? missStar : ""}</div></div>
       </div>
-
-      <div class="toolbar">
-        ${variants.length > 1 ? `<div class="seg" role="group" aria-label="Wariant receptury">${variants.map((v) =>
-          `<button class="seg-btn ${v.id === recipe.id ? "active" : ""}" data-recipe="${v.id}">${v.rate}%</button>`).join("")}</div>` : `<span class="pill">szansa ${recipe.rate}%</span>`}
-        <label class="stepper">Ilość craftów
-          <button class="step" data-step="-1" aria-label="mniej">−</button>
-          <input type="number" id="count" min="1" value="${count}">
-          <button class="step" data-step="1" aria-label="więcej">+</button>
-        </label>
-        <label>Półprodukty
-          <select id="strategy">
-            <option value="auto" ${state.opts.strategy === "auto" ? "selected" : ""}>auto (taniej)</option>
-            <option value="craft" ${state.opts.strategy === "craft" ? "selected" : ""}>craftuj wszystko</option>
-            <option value="buy" ${state.opts.strategy === "buy" ? "selected" : ""}>kupuj gotowe</option>
-          </select>
-        </label>
-        <label class="check"><input type="checkbox" id="opt-shop" ${state.opts.useShop ? "checked" : ""}> sklep NPC gdy taniej</label>
-        <label class="check"><input type="checkbox" id="opt-recipe" ${state.opts.recipeCost ? "checked" : ""}> wlicz recepturę</label>
-      </div>
-
-      ${verdict}
-      ${estBox}
-
-      <div class="tiles">
-        ${craftTile("buy")}
-        ${craftTile("sell")}
-        ${shopTile}
-        ${prodTile}
-      </div>
-      ${scale}
-      ${cryCard ? `<div class="cards cards-single">${cryCard}</div>` : ""}
-
-      <div class="section-title">
-        <h2>Drzewo materiałów</h2>
-        <span class="muted small">cena za 1 szt. w każdym źródle · podświetlona = użyta w wyliczeniu · kolor sumy = skąd kupujesz · ▸ zwiń/rozwiń · przycisk przy półprodukcie: auto → kup → craft</span>
-      </div>
-      <div class="table-scroll">
+      ${steps([
+        ["Wybierz drogę", waysHtml(ways, way, best) + warn + toolbar],
+        [way === "shop" ? (town?.lux ? "Zdobądź kryształy" : "Kup gotowy") : dual ? "Kup, czego potrzebujesz" : "Kup materiały", buyHtml(groups, `Lista zakupów: ${prod.name}${outQty > 1 ? ` (${fmtQty(outQty)} szt.)` : ""}`) + estBox],
+        ["Zrób półprodukty", semis],
+        make,
+      ])}
+      <section class="panel"><h2>Co dalej z tym itemem</h2><div class="after">${sell}${crystalCard(prod, cost)}</div></section>
+      ${fold("tree", "Drzewo materiałów", "ceny z każdego źródła, wybór kup albo craft przy półproduktach", `<div class="table-scroll">
         <table class="grid tree rtable" style="--cols:3">
-          <thead>
-            <tr>
-              <th>Składnik</th><th class="num">Ilość</th>
-              <th class="num grp-shop sep">${ico("shop")} NPC</th>
-              <th class="num grp-buy">${ico("buy")} Skup</th>
-              <th class="num grp-sell">${ico("sell")} Kupno</th>
-              <th class="num sep" title="Suma przy matsach przez skup">Σ wariant skup</th>
-              <th class="num" title="Suma przy matsach od ręki">Σ wariant kupno</th>
-            </tr>
-          </thead>
+          <thead><tr>
+            <th>Składnik</th><th class="num">Ilość</th><th class="num grp-shop">NPC</th><th class="num grp-buy">Skup</th><th class="num grp-sell">Kupno</th>
+            <th class="num" title="Suma przy matsach przez skup">Suma skup</th><th class="num" title="Suma przy matsach od ręki">Suma kupno</th>
+          </tr></thead>
           <tbody>${treeRows(recipe, count, memo)}</tbody>
           <tfoot><tr>
-            <td colspan="5" class="rt-main">Razem (${count}× craft)</td>
-            <td class="num sep c-buy" data-label="Σ skup">${cost.buy.est ? estMark : ""}${fmt(cost.buy.batch * count)}</td>
-            <td class="num c-sell" data-label="Σ kupno">${cost.sell.est ? estMark : ""}${fmt(cost.sell.batch * count)}</td>
+            <td colspan="5" class="rt-main">Razem, ${count} × craft</td>
+            <td class="num c-buy" data-label="Suma skup">${cost.buy.est ? estMark : ""}${fmt(cost.buy.batch * count)}</td>
+            <td class="num c-sell" data-label="Suma kupno">${cost.sell.est ? estMark : ""}${fmt(cost.sell.batch * count)}</td>
           </tr></tfoot>
-        </table>
-      </div>
-      ${questNote(recipe)}
-
-      <details class="section" open>
-        <summary><h2>Lista zakupów</h2><span class="muted small">co faktycznie kupujesz w każdym wariancie</span></summary>
-        <div class="table-scroll">${shoppingTable(recipe, count, memo)}</div>
-      </details>
-
-      <details class="section">
-        <summary><h2>Ceny składników</h2><span class="muted small">edytuj ceny użyte w tym craftcie</span></summary>
-        <div class="table-scroll">${ingredientPriceTable(recipe, memo)}</div>
-      </details>
-
-      ${usedIn.length ? `<div class="section-title"><h2>Używany do craftu</h2></div>
-        <div class="used-in">${usedIn.map((it) => `<button data-product="${it.id}">${iconHtml(it)}${esc(it.name)} ${gradeHtml(it.grade)}</button>`).join("")}</div>` : ""}
+        </table></div>`)}
+      ${fold("prices", "Ceny składników", "popraw ceny użyte w tym crafcie", `<div class="table-scroll">${ingredientPriceTable(recipe, memo)}</div>`)}
+      ${usedIn.length ? fold("used", "Używany do craftu", items_(usedIn.length), `<div class="used-in">${usedIn.map((it) => `<button data-product="${it.id}">${iconHtml(it)}${esc(it.name)} ${gradeHtml(it.grade)}</button>`).join("")}</div>`) : ""}
     `;
   }
+  const prodInfo = (recipe, dual) => (dual ? "składany u Blacksmitha" : recipe.productQty > 1 ? `${recipe.productQty} szt. z craftu` : "");
 
   /**
    * Box with the estimated ingredient prices: value, likely range and, for a lone estimated part, the
@@ -1035,7 +1116,7 @@
         <input class="price-input" type="number" min="0" inputmode="numeric" placeholder="≈ ${fmt(any.value)}" data-both="${id}" aria-label="Cena ${esc(itemName(id))}"></label>`;
     };
     return `<div class="verdict est-v">
-      <div class="v-title">≈ Ceny szacowane (${ids.size})</div>
+      <div class="v-title">≈ Ceny szacowane: ${ids.size}</div>
       <div class="v-sub">Tych składników nie ma na rynku — koszt liczy się z przybliżonej ceny. Wpisz prawdziwą, jeśli ją znasz.</div>
       <div class="missing-grid">${[...ids].map(row).join("")}</div>
     </div>`;
@@ -1061,9 +1142,9 @@
     const mark = cost.sell.est ? estMark : "";
     const per = (col) => cost[col].unit / cry.qty;
     const cmp = (v) => (ref == null ? "" : v <= ref ? "pos" : "neg");
-    return `<div class="card">
-      <h3>Po crystallize</h3>
-      <div class="row">${iconHtml(state.items[cry.id])} ${esc(itemName(cry.id))} <b>${fmt(cry.qty)} szt.</b></div>
+    return `<div>
+      <h3>Krystalizacja</h3>
+      <div class="row"><a href="#k=${prod.grade}">${esc(itemName(cry.id))}</a> <b>${fmt(cry.qty)} szt.</b></div>
       <div class="row">Cena za 1 cry (skup) <b class="${cmp(per("buy"))}">${mark}${fmt(per("buy"), 1)}${star}</b></div>
       <div class="row">Cena za 1 cry (kupno) <b class="${cmp(per("sell"))}">${mark}${fmt(per("sell"), 1)}${star}</b></div>
       ${std ? `<div class="row" title="${esc(`${std.it.name} kupiony u NPC i skrystalizowany`)}">Cena standard (NPC → crystallize) <b>${fmt(std.unit, 1)}</b></div>
@@ -1136,7 +1217,7 @@
         return `<td class="num" ${L}${title}><span class="p best ${col} ${fb ? "fallback" : ""} editable" ${editAttrs(id, col)}>${fmt(r.unit, digits(r.unit))}</span></td>`;
       };
       const sumCell = (col, sep = "") => {
-        const r = act[col], L = `data-label="Σ ${col === "buy" ? "skup" : "kupno"}"`;
+        const r = act[col], L = `data-label="Suma ${col === "buy" ? "skup" : "kupno"}"`;
         if (!r) return `<td class="num dim ${sep}" ${L}>·</td>`;
         if (r.decision === "missing") return `<td class="num muted ${sep}" ${L}>—</td>`;
         return `<td class="num ${sep} ${fromShop(r) ? "c-shop" : "c-" + col}" ${L}>${r.est ? estMark : ""}${fmt(r.unit * q)}</td>`;
@@ -1152,7 +1233,7 @@
         : "";
       rows.push(`<tr class="${depth ? "child" : ""}">
         <td class="rt-main"><div class="tree-name" style="padding-left:${depth * 18}px">
-          <span class="toggle ${expandable ? "" : "leaf"}" data-path="${path}">${expandable ? (open ? "▾" : "▸") : ""}</span>
+          ${expandable ? `<button class="toggle" data-path="${path}" aria-expanded="${open}" aria-label="Składniki: ${esc(it.name)}">${open ? "▾" : "▸"}</button>` : '<span class="toggle leaf"></span>'}
           ${iconHtml(it)}<span class="${hasRecipe ? "linkish" : ""}" ${hasRecipe ? `data-product="${id}" title="Otwórz recepturę"` : ""}>${esc(it.name)}</span>${modeBtn}
         </div></td>
         <td class="num" data-label="Ilość">${fmtQty(Math.round(q * 100) / 100)}</td>
@@ -1163,69 +1244,6 @@
       </tr>`);
     });
     return rows.join("");
-  }
-
-  function shoppingTable(recipe, count, memo) {
-    return shoppingTableMulti([{ recipe, mult: count }], memo);
-  }
-  /**
-   * Materials actually bought for crafting `entries` [{recipe, mult (crafts), cols?}] in the columns
-   * `cols` (skup / kupno variants); an entry with its own `cols` counts only in those.
-   */
-  function shoppingTableMulti(entries, memo, cols = COLS) {
-    const list = new Map(); // id -> {buy:qty, sell:qty}
-    const visit = (ings, mult, col) => {
-      for (const ing of ings) {
-        if (!includeIngredient(ing.id)) continue;
-        const r = memo.get(col + ":" + ing.id) || evalItem(ing.id, col, memo);
-        const q = ing.qty * mult;
-        if (r.decision === "craft") visit(r.recipe.ingredients, q / r.recipe.productQty / (r.recipe.rate / 100), col);
-        else {
-          const e = list.get(ing.id) || { buy: 0, sell: 0 };
-          e[col] += q;
-          list.set(ing.id, e);
-        }
-      }
-    };
-    for (const en of entries) for (const col of cols) if (!en.cols || en.cols.includes(col)) visit(en.recipe.ingredients, en.mult, col);
-    const rows = [...list.entries()].sort((a, b) => itemName(a[0]).localeCompare(itemName(b[0])));
-    const tot = { buy: 0, sell: 0 }, totEst = { buy: false, sell: false };
-    const LABEL = { buy: "Wariant skup", sell: "Wariant kupno" };
-    const qty = (v) => fmtQty(Math.ceil(v * 100) / 100);
-    const body = rows.map(([id, e]) => {
-      const cells = cols.map((col) => {
-        const r = memo.get(col + ":" + id), c = e[col] ? r.unit * e[col] : 0;
-        tot[col] += c;
-        if (e[col] && r.est) totEst[col] = true;
-        if (!e[col]) return `<td class="num sep" data-label="${LABEL[col]}"><span class="muted">—</span></td>`;
-        const sum = r.decision === "missing" ? '<span class="missing">brak ceny</span>'
-          : r.price.source === "shop" ? `<span class="c-shop">${ico("shop")} ${fmt(c)}</span>` : `<span class="c-${col}">${r.est ? estMark : ""}${fmt(c)}</span>`;
-        return `<td class="num sep" data-label="${LABEL[col]}">${sum}<div class="qty">${qty(e[col])} szt.</div></td>`;
-      }).join("");
-      // the unit price, editable right here (a missing one gets an input)
-      const priceCols = cols.filter((col) => e[col]);
-      const missing = priceCols.some((col) => memo.get(col + ":" + id).decision === "missing");
-      const est = priceCols.map((col) => memo.get(col + ":" + id).price.est).filter(Boolean).pop();
-      const unit = missing || est
-        ? `<input class="price-input inline ${est ? "est-in" : ""}" type="number" min="0" inputmode="numeric" placeholder="${est ? `≈ ${fmt(est.value)}` : "cena za szt."}" ${est ? `title="${esc(estTitle(est))}"` : ""} data-both="${esc(id)}" aria-label="Cena ${esc(itemName(id))}">`
-        : [...new Set(priceCols.map((col) => {
-          const r = memo.get(col + ":" + id);
-          if (r.price.source === "shop") return `<span class="c-shop">NPC ${fmt(r.unit, r.unit < 10 ? 2 : 0)}</span>`;
-          return `<span class="c-${col}">${col === "buy" ? "skup" : "kupno"} <span class="editable" ${editAttrs(id, col)}>${fmt(r.unit, r.unit < 10 ? 2 : 0)}</span></span>`;
-        }))].join(" · ");
-      return `<tr>
-        <td class="rt-main"><div class="tree-name">${iconHtml(state.items[id])}<div><div>${esc(itemName(id))}</div>
-          <div class="unit-price">${unit}${missing ? "" : ' <span class="muted">/ szt.</span>'}</div></div></div></td>
-        ${cells}
-      </tr>`;
-    }).join("");
-    return `<table class="grid shop-list rtable" style="--cols:${cols.length}">
-      <thead>
-        <tr><th>Materiał</th>${cols.map((col) => `<th class="num sep c-${col}">${ico(col)} ${LABEL[col]}</th>`).join("")}</tr>
-      </thead>
-      <tbody>${body || `<tr><td colspan="${1 + cols.length}" class="muted">nic do craftu</td></tr>`}</tbody>
-      <tfoot><tr><td class="rt-main">Razem</td>${cols.map((col) => `<td class="num sep c-${col}" data-label="${LABEL[col]}">${totEst[col] ? estMark : ""}${fmt(tot[col])}</td>`).join("")}</tr></tfoot>
-    </table>`;
   }
 
   function priceRow(id, extra = "") {
@@ -1242,11 +1260,11 @@
     const shop = shopPrice(id);
     const craftable = state.byProduct.has(id);
     return `<tr>
-      <td><div class="tree-name">${iconHtml(it)}<span class="${craftable ? "linkish" : ""}" ${craftable ? `data-product="${id}"` : ""}>${esc(it.name)}${m?.alias ? ` <span class="muted small">(${esc(m.alias)})</span>` : ""}</span></div></td>
-      <td class="num"><input class="price-input ${over("buy")}" type="number" min="0" inputmode="numeric" data-price="${id}" data-col="buy" value="${val("buy")}" ${ph("buy")}></td>
-      <td class="num"><input class="price-input ${over("sell")}" type="number" min="0" inputmode="numeric" data-price="${id}" data-col="sell" value="${val("sell")}" ${ph("sell")}></td>
+      <td class="rt-main"><div class="tree-name">${iconHtml(it)}<span class="${craftable ? "linkish" : ""}" ${craftable ? `data-product="${id}"` : ""}>${esc(it.name)}${m?.alias ? ` <span class="muted small">(${esc(m.alias)})</span>` : ""}</span></div></td>
+      <td class="num" data-label="Skup"><input class="price-input ${over("buy")}" type="number" min="0" inputmode="numeric" data-price="${id}" data-col="buy" aria-label="Skup ${esc(it.name)}" value="${val("buy")}" ${ph("buy")}></td>
+      <td class="num" data-label="Kupno"><input class="price-input ${over("sell")}" type="number" min="0" inputmode="numeric" data-price="${id}" data-col="sell" aria-label="Kupno ${esc(it.name)}" value="${val("sell")}" ${ph("sell")}></td>
       ${extra}
-      <td class="num">${shop ? `<label class="check shop-check" title="${shopTowns(id) ? `Sklep NPC: ${esc(townsTitle(id))}` : "Zaznacz, jeśli item można kupić u NPC"}"><span class="c-shop">${fmt(shop)}</span> <input type="checkbox" data-shop="${id}" ${inShop(id) ? "checked" : ""}> w sklepie</label>${townSelect(id)}` : '<span class="muted">—</span>'}</td>
+      <td class="num rt-wide" data-label="NPC">${shop ? `<label class="check shop-check" title="${shopTowns(id) ? `Sklep NPC: ${esc(townsTitle(id))}` : "Zaznacz, jeśli item można kupić u NPC"}"><span class="c-shop">${fmt(shop)}</span> <input type="checkbox" data-shop="${id}" ${inShop(id) ? "checked" : ""}> w sklepie</label>${townSelect(id)}` : '<span class="muted">—</span>'}</td>
       <td class="num">${Object.keys(o).some((k) => k !== "shop" && k !== "town") ? `<button class="link-btn" data-reset="${id}">reset</button>` : ""}</td>
     </tr>`;
   }
@@ -1267,14 +1285,32 @@
     const ids = new Set([recipe.productId]);
     walkTree(recipe, memo, (id) => { if (id !== ADENA_ID) ids.add(id); });
     const sorted = [...ids].sort((a, b) => (a === recipe.productId ? -1 : b === recipe.productId ? 1 : itemName(a).localeCompare(itemName(b))));
-    return `<table class="grid">
-      <thead><tr><th>Item</th><th class="num grp-buy">${ico("buy")} Skup (MAX Buy)</th><th class="num grp-sell">${ico("sell")} Kupno (MIN Sell)</th><th class="num grp-shop">${ico("shop")} Sklep NPC</th><th></th></tr></thead>
+    return `<table class="grid rtable" style="--cols:2">
+      <thead><tr><th>Item</th><th class="num grp-buy">Skup</th><th class="num grp-sell">Kupno</th><th class="num grp-shop">NPC</th><th></th></tr></thead>
       <tbody>${sorted.map((id) => priceRow(id)).join("")}</tbody>
     </table>`;
   }
 
   // ---------- prices view ----------
+  /** Listings that look like typos: asked 3x more than both the buy orders and the last sale. */
+  function suspicious() {
+    const ok = new Set(state.opts.okPrices || []);
+    return Object.entries(state.market).filter(([id, m]) => m.sell && m.buy && m.last && m.sell > 3 * m.buy && m.sell > 3 * m.last
+      && !("sell" in (state.overrides[id] || {})) && !ok.has(`${id}:${m.sell}`))
+      .sort((a, b) => b[1].sell / b[1].last - a[1].sell / a[1].last);
+  }
+  function renderPricesSide() {
+    const rows = catalogRows(), miss = missingPrices(rows), sus = suspicious();
+    $("#prices-side").innerHTML = `<section class="panel"><h2>${miss.length ? `Brakuje ${miss.length} ${plural(miss.length, "ceny", "cen", "cen")}` : "Nie brakuje cen"}</h2>
+      ${miss.length ? `<div>${miss.slice(0, 12).map(([id, n]) => `<label class="missing-item"><span class="mi-name">${esc(itemName(id))}<span class="muted small">blokuje ${items_(n)}</span></span>
+        <input class="price-input" type="number" min="0" inputmode="numeric" placeholder="cena" data-both="${id}" aria-label="Cena ${esc(itemName(id))}"></label>`).join("")}</div>
+        <p class="muted small" style="margin-top:10px">Cena trafia do skupu i kupna.</p>` : `<p class="muted">Każdy item ma pełny koszt.</p>`}</section>
+      ${sus.length ? `<section class="panel bad"><h2>${sus.length === 1 ? "Ta cena wygląda na błąd" : "Te ceny wyglądają na błąd"}</h2>${sus.slice(0, 5).map(([id, m]) => `<div class="sus">
+        <div class="item-cell">${iconHtml(state.items[id])}<div><div class="item-name">${esc(itemName(id))}: kupno ${fmt(m.sell)}</div><div class="item-sub">skup ${fmt(m.buy)}, ostatnia cena ${fmt(m.last)}</div></div></div>
+        <div class="chips"><button class="btn primary" data-fix="${id}" data-v="${m.last}">Użyj ${fmt(m.last)}</button><button class="btn" data-fix="${id}">Zostaw ${fmt(m.sell)}</button></div></div>`).join("")}</section>` : ""}`;
+  }
   function renderPrices() {
+    renderPricesSide();
     const q = norm($("#price-search").value || "");
     const ids = new Set([...Object.keys(state.market), ...Object.keys(state.overrides)]);
     if (q) for (const id of Object.keys(state.items)) ids.add(id);
@@ -1286,9 +1322,9 @@
     $("#prices-table tbody").innerHTML = rows.map((id) => {
       const m = state.market[id];
       const ch = m?.change;
-      return priceRow(id, `<td class="num hide-sm ${ch > 0 ? "pos" : ch < 0 ? "neg" : "muted"}">${ch != null ? fmt(ch, 2) + "%" : "—"}</td>
-        <td class="num hide-sm">${fmt(m?.last)}</td>`);
-    }).join("") || `<tr><td colspan="7" class="empty-row">Brak itemów.</td></tr>`;
+      return priceRow(id, `<td class="num ${ch > 0 ? "pos" : ch < 0 ? "neg" : "muted"}" data-label="Zmiana">${ch != null ? fmt(ch, 2) + "%" : "—"}</td>
+        <td class="num" data-label="Ostatnia">${fmt(m?.last)}</td>`);
+    }).join("") || `<tr><td colspan="7" class="empty-row rt-main">Brak itemów.</td></tr>`;
   }
 
   // ---------- crystallization view ----------
@@ -1319,59 +1355,52 @@
     return rows;
   }
 
+  /** Crystal page: grade and amount, market vs plan, then every item of that grade by price per crystal. */
   function renderCrystals() {
     const all = crystalRows();
-    const q = norm(cryView.q || "");
-    const complete = all.filter((r) => !r.missing);
-
-    // best price per crystal grade
     const grades = GRADES.filter((g) => CRYSTAL_ID[g] && all.some((r) => r.it.grade === g));
-    // one card per crystal grade that has at least one item with a full cost
-    $("#cry-best").innerHTML = grades.map((g) => {
-      const best = complete.find((r) => r.it.grade === g);
-      if (!best) return "";
-      const cid = CRYSTAL_ID[g];
-      const m = priceFor(cid, "sell").value;
-      const marketHtml = m != null ? `rynek <b>${fmt(m)}</b>`
-        : `rynek <input class="price-input" type="number" min="0" inputmode="numeric" placeholder="cena" data-both="${cid}" aria-label="Cena ${esc(itemName(cid))}">`;
-      const diff = m != null ? best.perCry - m : null;
-      return `<div class="card cry-card ${diff == null ? "" : diff <= 0 ? "good" : "bad"}" data-cry-open="${best.it.id}">
-        <h3>${iconHtml(state.items[cid])} ${esc(itemName(cid))}</h3>
-        <div class="big">${fmt(best.perCry, 1)} <span class="unit">/ cry</span></div>
-        <div class="row">${iconHtml(best.it)} <span>${esc(best.it.name)} → ${fmt(best.cry.qty)} cry</span></div>
-        <div class="row muted small">${srcHtml(best)} · koszt ${fmt(best.unit)}</div>
-        <div class="row">${marketHtml}${diff != null ? ` · <b class="${diff <= 0 ? "pos" : "neg"}">${diff <= 0 ? "taniej" : "drożej"} o ${fmt(Math.abs(diff), 1)}</b>` : ""}</div>
-        <div class="row"><button class="link-btn" data-go="#k=${g}">Planer zakupów →</button></div>
-      </div>`;
-    }).join("");
+    if (!grades.includes(crystalPage.grade) && grades.length) crystalPage.grade = grades[0];
+    const g = crystalPage.grade, cid = CRYSTAL_ID[g], G = GRADE_LABEL[g];
+    const market = priceFor(cid, "sell").value;
 
-    const base = all.filter((r) => cryView.incomplete || !r.missing)
+    $("#cry-steps").innerHTML = steps([
+      ["Ile i jakie?", `<div class="cry-pick">
+        ${grades.map((x) => { const b = bestCrystalRow(x); return `<a class="gbtn ${x === g ? "on" : ""}" href="#k=${x}" ${x === g ? 'aria-current="true"' : ""}>${iconHtml(state.items[CRYSTAL_ID[x]])}<span><b>Kryształ ${GRADE_LABEL[x]}</b><span class="muted small">${b ? `z itemów od ${fmt(b.perCry, 1)}` : "brak pełnych kosztów"}</span></span></a>`; }).join("")}
+        <label class="plan-target"><input id="plan-target" type="number" min="1" max="${PLAN_MAX}" step="1" inputmode="numeric" value="${crystalPage.target}" aria-label="Liczba kryształów"> sztuk</label>
+      </div>`],
+      ["Co się opłaca", `<div id="plan-out"></div>
+        <div class="plan-src"><span>Do krystalizacji bierz:</span>${Object.entries(PLAN_SRC).map(([s, label]) =>
+          `<label class="check"><input type="checkbox" data-plan-src="${s}" ${crystalPage.off[s] ? "" : "checked"}> ${label}</label>`).join("")}</div>`],
+    ]);
+    renderPlan();
+
+    $("#cry-title").textContent = `Najtańsze itemy na kryształ ${G}`;
+    const q = norm(cryView.q || "");
+    const ofGrade = all.filter((r) => r.it.grade === g);
+    const base = ofGrade.filter((r) => cryView.incomplete || !r.missing)
       .filter((r) => !q || norm(r.it.name + " " + typeLabel(r.it)).includes(q));
-    $("#cry-grade-chips").innerHTML = chip("cgrade", "", "Każdy kryształ", null, !cryView.grade) +
-      grades.map((g) => chip("cgrade", g, `Kryształ ${GRADE_LABEL[g]}`, base.filter((r) => r.it.grade === g).length, cryView.grade === g)).join("");
-    const byGrade = base.filter((r) => !cryView.grade || r.it.grade === cryView.grade);
     $("#cry-src-chips").innerHTML = chip("csrc", "", "Każde źródło", null, !cryView.src) +
-      Object.keys(CRY_SRC_LABEL).map((s) => chip("csrc", s, CRY_SRC_LABEL[s], byGrade.filter((r) => r.src === s).length, cryView.src === s)).join("");
-    const rows = byGrade.filter((r) => !cryView.src || r.src === cryView.src);
+      Object.keys(CRY_SRC_LABEL).map((s) => chip("csrc", s, CRY_SRC_LABEL[s], base.filter((r) => r.src === s).length, cryView.src === s)).join("");
+    const rows = base.filter((r) => !cryView.src || r.src === cryView.src);
+    const hidden = ofGrade.filter((r) => r.missing).length;
+    $("#cry-meta").textContent = `${items_(rows.length)}, od najtańszego kryształu.` +
+      (!cryView.incomplete && hidden ? ` Ukryte z niepełnym lub szacowanym kosztem: ${hidden}.` : "") +
+      (state.opts.strategy !== "auto" ? ` Półprodukty: ${state.opts.strategy === "craft" ? "craftuj wszystko" : "kupuj gotowe"}.` : "");
 
-    const hidden = all.length - complete.length;
-    $("#cry-meta").textContent = `${rows.length} itemów · posortowane od najtańszej ceny za kryształ` +
-      (!cryView.incomplete && hidden ? ` · ${hidden} ukrytych z niepełnym lub szacowanym kosztem` : "") +
-      (state.opts.strategy !== "auto" ? ` · półprodukty: ${state.opts.strategy === "craft" ? "craftuj wszystko" : "kupuj gotowe"}` : "");
-
-    $("#cry-table tbody").innerHTML = rows.slice(0, 400).map((r) => {
-      const diff = r.market != null ? r.perCry - r.market : null;
-      const star = r.missing > r.est ? '<span class="missing">*</span>' : "", mark = r.est ? estMark : "";
-      return `<tr ${state.byProduct.has(r.it.id) ? `data-cry-open="${r.it.id}" tabindex="0"` : ""}>
-        <td class="rt-main"><div class="item-cell">${iconHtml(r.it)}<div><div class="item-name">${esc(r.it.name)} ${gradeHtml(r.it.grade)}</div>
+    $("#cry-table tbody").innerHTML = rows.map((r) => {
+      const diff = market != null ? r.perCry - market : null;
+      const star = r.missing > r.est ? missStar : "", mark = r.est ? estMark : "";
+      const rec = bestRecipe(r.it.id);
+      return `<tr ${rec ? `data-cry-open="${r.it.id}"` : ""}>
+        <td class="rt-main"><div class="item-cell">${iconHtml(r.it)}<div><div class="item-name">${rec ? `<a href="#r=${rec.id}">${esc(r.it.name)}</a>` : esc(r.it.name)}</div>
           <div class="item-sub">${esc(typeLabel(r.it))}</div></div></div></td>
         <td data-label="Skąd">${srcHtml(r)}</td>
-        <td class="num" data-label="Kryształy">${fmt(r.cry.qty)}${gradeHtml(r.it.grade)}</td>
-        <td class="num" data-label="Koszt itemu">${mark}${fmt(r.unit)}${star}</td>
-        <td class="num" data-label="Cena / cry">${mark}<b>${fmt(r.perCry, 1)}</b>${star}</td>
-        <td data-label="vs rynek" class="num ${diff == null ? "muted" : diff <= 0 ? "pos" : "neg"}">${diff == null ? "—" : (diff > 0 ? "+" : "") + fmt(diff, 1)}</td>
+        <td class="num" data-label="Kryształy">${fmt(r.cry.qty)}</td>
+        <td class="num" data-label="Koszt">${mark}${fmt(r.unit)}${star}</td>
+        <td class="num" data-label="Za kryształ">${mark}<b>${fmt(r.perCry, 1)}</b>${star}</td>
+        <td data-label="Wobec rynku" class="num ${diff == null ? "muted" : diff <= 0 ? "pos" : "neg"}">${diff == null ? "—" : (diff > 0 ? "+" : "") + fmt(diff, 1)}</td>
       </tr>`;
-    }).join("") || `<tr><td colspan="6" class="empty-row">Brak itemów dla wybranych filtrów.</td></tr>`;
+    }).join("") || `<tr><td colspan="6" class="empty-row rt-main">Brak itemów dla wybranych filtrów.</td></tr>`;
 
     $("#cry-incomplete").checked = cryView.incomplete;
     if (document.activeElement !== $("#cry-search")) $("#cry-search").value = cryView.q || "";
@@ -1391,7 +1420,7 @@
   // "Tunic of Doom", "Boots of Doom" -> "doom"), within one grade. Every body type (heavy, light,
   // robe) gets its own set with the shared helmet, gloves and boots (+ shield for heavy). Pieces can be
   // switched off per set when the guess is wrong; the choice is saved in the browser.
-  const setView = Object.assign({ grade: "", type: "", q: "", sort: "grade", off: {}, open: {} }, load(LS_SETS, {}));
+  const setView = Object.assign({ grade: "", type: "", q: "", sort: "mix", off: {}, open: {} }, load(LS_SETS, {}));
   const SLOT_ORDER = ["chest", "onepiece", "legs", "helmet", "gloves", "boots", "shield"];
   const SLOT_NAME = { chest: "Góra", onepiece: "Full", legs: "Dół", helmet: "Hełm", gloves: "Rękawice", boots: "Buty", shield: "Tarcza" };
   const SET_TYPE = { heavy: "Heavy", light: "Light", magic: "Robe" };
@@ -1565,15 +1594,13 @@
     });
   }
 
-  const SET_WAY_LABEL = { buy: "Craft · matsy ze skupu", sell: "Craft · matsy z kupna", npc: "NPC, reszta craft (kupno)" };
   const SET_WAY_KIND = { buy: "buy", sell: "sell", npc: "shop" };
-  const plural = (n, one, few, many) => (n === 1 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? few : many);
   // *  = some piece's craft lacks ingredient prices (understated); +n = n pieces with no price this way
   const setMarks = (x) => (x.inc ? '<span class="missing" title="koszt craftu części bez pełnych cen składników">*</span>' : "") +
     (x.miss ? ` <span class="missing" title="${x.miss} ${plural(x.miss, "część", "części", "części")} bez ceny tą drogą — nie wliczone">+${x.miss} bez ceny</span>` : "");
   const setHref = (set) => "#set=" + encodeURIComponent(set.id);
 
-  /** The list of sets to pick from (#sety). */
+  /** The list of sets to pick from (#sety): three ways as dots on one scale per group. */
   function renderSets() {
     const every = setRows();
     const hidden = every.filter((r) => !setAvailable(r.set));
@@ -1583,37 +1610,45 @@
     const q = norm(setView.q || "");
     const byQ = all.filter((r) => !q || norm(r.set.name + " " + r.pieces.map((p) => p.it.name).join(" ")).includes(q));
     const grades = GRADES.filter((g) => all.some((r) => r.set.grade === g));
-    $("#set-grade-chips").innerHTML = chip("sgrade", "", "Każdy", null, !setView.grade) +
-      grades.map((g) => chip("sgrade", g, GRADE_LABEL[g], byQ.filter((r) => r.set.grade === g).length, setView.grade === g, `data-g="${g}"`)).join("");
+    $("#set-grade-chips").innerHTML = chip("sgrade", "", "Każdy grade", null, !setView.grade) +
+      grades.map((g) => chip("sgrade", g, GRADE_LABEL[g], byQ.filter((r) => r.set.grade === g).length, setView.grade === g)).join("");
     const byGrade = byQ.filter((r) => !setView.grade || r.set.grade === setView.grade);
     $("#set-type-chips").innerHTML = chip("stype", "", "Każdy typ", null, !setView.type) +
       Object.keys(SET_TYPE).map((t) => chip("stype", t, SET_TYPE[t], byGrade.filter((r) => r.set.type === t).length, setView.type === t)).join("");
     const rows = byGrade.filter((r) => !setView.type || r.set.type === setView.type);
     const gi = (g) => GRADES.indexOf(g);
     const bestKey = (r) => (r.best ? r.total[r.best].sum : Infinity);
-    rows.sort(setView.sort === "mix" ? (a, b) => bestKey(a) - bestKey(b) || a.set.name.localeCompare(b.set.name)
-      : setView.sort === "name" ? (a, b) => a.set.name.localeCompare(b.set.name)
-      : (a, b) => gi(a.set.grade) - gi(b.set.grade) || a.set.name.localeCompare(b.set.name));
+    rows.sort(setView.sort === "name" ? (a, b) => a.set.name.localeCompare(b.set.name)
+      : setView.sort === "grade" ? (a, b) => gi(a.set.grade) - gi(b.set.grade) || a.set.name.localeCompare(b.set.name)
+        : (a, b) => bestKey(a) - bestKey(b) || a.set.name.localeCompare(b.set.name));
     $("#set-sort").value = setView.sort;
     if (document.activeElement !== $("#set-search")) $("#set-search").value = setView.q || "";
-    $("#sets-meta").textContent = `${rows.length} ${plural(rows.length, "set", "sety", "setów")} · kliknij set, żeby zobaczyć szczegóły`;
+    $("#sets-meta").textContent = `${rows.length} ${plural(rows.length, "set", "sety", "setów")}. Wybierz jeden, żeby zobaczyć listę zakupów.`;
 
-    $("#sets-table tbody").innerHTML = rows.map((r) => {
-      const cell = (k) => {
-        const t = r.total[k];
-        return `<td class="num" data-label="${{ buy: "Skup", sell: "Kupno", npc: "NPC + craft" }[k]}">${t.miss === r.on ? '<span class="p na">—</span>'
-          : (t.est ? estMark : "") + priceTag(SET_WAY_KIND[k], t.sum, r.best === k) + setMarks(t)}</td>`;
-      };
-      return `<tr data-go="${setHref(r.set)}" tabindex="0">
-        <td class="rt-main"><div class="item-cell">${iconHtml(r.pieces.find((p) => p.on)?.it || r.pieces[0].it)}
-          <div><div class="item-name">${esc(r.set.name)} ${gradeHtml(r.set.grade)}</div>
-          <div class="item-sub">${setAvailable(r.set) ? "" : '<span class="tag-not-npc">brak źródła w C1</span> · '}${SET_TYPE[r.set.type] || ""} · ${r.on} ${plural(r.on, "część", "części", "części")}${r.notNpc.length && r.notNpc.length < r.on ? ` · ${r.notNpc.length} nie od NPC` : r.notNpc.length ? "" : " · wszystko od NPC"}</div></div>
-        </div></td>
-        ${cell("buy")}${cell("sell")}${cell("npc")}
-      </tr>`;
-    }).join("") || `<tr><td colspan="4" class="empty-row">Brak setów dla wybranych filtrów.</td></tr>`;
+    // one grade: split by armor type on a shared scale; all grades: split by grade, each on its own scale
+    const usable = (r, k) => r.total[k].miss < r.on;
+    const maxOf = (list) => Math.max(1, ...list.flatMap((r) => SET_WAYS.filter((k) => usable(r, k)).map((k) => r.total[k].sum)));
+    const groups = setView.grade ? Object.keys(SET_TYPE).map((t) => [SET_TYPE[t], rows.filter((r) => r.set.type === t)])
+      : grades.map((g) => [`Grade ${GRADE_LABEL[g]}`, rows.filter((r) => r.set.grade === g)]);
+    const shared = setView.grade ? maxOf(rows) : 0;
+    const line = (r, top) => {
+      const x = (k) => (r.total[k].sum / top * 100).toFixed(1);
+      const ks = SET_WAYS.filter((k) => usable(r, k)), xs = ks.map((k) => Number(x(k)));
+      const lo = Math.min(...xs), hi = Math.max(...xs);
+      const val = (k) => `${r.total[k].est ? "≈ " : ""}${fmt(r.total[k].sum)}${setMarks(r.total[k])}`;
+      return `<a class="set-row" href="${setHref(r.set)}">
+        <span class="item-cell">${iconHtml(r.pieces.find((p) => p.on)?.it || r.pieces[0].it)}<span><span class="item-name">${esc(r.set.name)}</span><br>
+          <span class="item-sub">${setView.grade ? "" : `${SET_TYPE[r.set.type] || ""}, `}${r.on} ${plural(r.on, "część", "części", "części")}${setAvailable(r.set) ? "" : ", brak źródła w C1"}</span></span></span>
+        <span class="set-plot">${ks.length ? `<span class="dots" style="display:block"><i class="ln" style="left:${lo}%;width:${(hi - lo).toFixed(1)}%"></i>${ks.slice().reverse().map((k) => `<i class="dot ${SET_WAY_KIND[k]}" style="left:${x(k)}%"></i>`).join("")}</span>` : ""}
+          <span class="set-vals">${ks.map((k) => `<span class="c-${SET_WAY_KIND[k]}">${{ buy: "skup", sell: "kupno", npc: "NPC" }[k]} ${val(k)}</span>`).join("")}</span></span>
+        <span class="set-best ${r.best ? "c-" + SET_WAY_KIND[r.best] : "muted"}">${r.best ? (r.total[r.best].est ? "≈ " : "") + fmt(r.total[r.best].sum) : "—"}</span>
+      </a>`;
+    };
+    $("#sets-list").innerHTML = groups.filter(([, l]) => l.length).map(([t, l]) => {
+      const top = shared || maxOf(l);
+      return `<section class="panel sgroup"><h2>${t}</h2>${l.map((r) => line(r, top)).join("")}</section>`;
+    }).join("") || `<p class="panel muted">Brak setów dla wybranych filtrów.</p>`;
     save(LS_SETS, setView);
-    updateTabs();
   }
 
   /** lineage2wiki C1 page of an item, e.g. https://lineage2wiki.org/c1/item/439/karmian-tunic/ */
@@ -1621,120 +1656,79 @@
   function setBonusHtml(set, r) {
     const info = set.info;
     if (info) {
-      return `<div class="card set-bonus">
-        <h3>Bonus setu${info.name ? ` · ${esc(info.name)}` : ""}</h3>
+      return `<section class="panel"><h2>Bonus setu${info.name ? `: ${esc(info.name)}` : ""}</h2>
         <div class="bonus">${(info.bonus || []).map((b) => `<div>${esc(b)}</div>`).join("")}</div>
-        ${info.shield ? `<div class="muted small">z tarczą: ${esc(info.shield)}</div>` : ""}
-        <div class="muted small">wymagane: ${(info.pieces || []).map((id) => esc(itemName(id))).join(", ")}</div>
-      </div>`;
+        ${info.shield ? `<p class="muted">Z tarczą: ${esc(info.shield)}</p>` : ""}
+        <p class="muted">Wymagane: ${(info.pieces || []).map((id) => esc(itemName(id))).join(", ")}</p></section>`;
     }
-    return `<div class="card set-bonus">
-      <h3>Bonus setu</h3>
-      <div class="muted small">lineage2wiki nie podaje bonusu dla tego setu w C1 — części dobrane po nazwie:
-        ${r.pieces.filter((p) => !p.alt).map((p) => `<a href="${esc(wikiUrl(p.it))}" target="_blank" rel="noopener">${esc(p.it.name)}</a>`).join(" · ")}</div>
-    </div>`;
+    return `<section class="panel"><h2>Bonus setu</h2>
+      <p class="muted">lineage2wiki nie podaje bonusu dla tego setu w C1. Części dobrane po nazwie:
+        ${r.pieces.filter((p) => !p.alt).map((p) => `<a href="${esc(wikiUrl(p.it))}" target="_blank" rel="noopener">${esc(p.it.name)}</a>`).join(", ")}</p></section>`;
   }
 
-  /** One set's page (#set=<id>): the three ways as tiles, pieces with toggles, shopping lists. */
+  /** One set's page (#set=<id>): pick pieces, pick a way, buy. */
   function renderSetPage() {
     const box = $("#set-detail");
     const set = armorSets().find((x) => x.id === setPageId);
     if (!set) { box.innerHTML = `<p class="muted">Nie ma takiego setu. <a href="#sety">Lista setów</a></p>`; return; }
     const memo = new Map();
     const [r] = setRows(memo, [set]);
-    const t = r.total, best = r.best;
-    const on = r.pieces.filter((p) => p.on);
+    const t = r.total, best = r.best, on = r.pieces.filter((p) => p.on);
+    const way = state.way && SET_WAYS.includes(state.way) ? state.way : best || "buy";
+    const cur = t[way], kind = SET_WAY_KIND[way], col = way === "buy" ? "buy" : "sell";
+    const fromNpc = on.filter((p) => p.cost.npc.src === "shop");
+    const none = !on.length;
 
-    const tile = (k) => {
-      const kind = SET_WAY_KIND[k], x = t[k];
-      let sub = "";
-      if (k === "npc") {
-        const fromNpc = on.filter((p) => p.cost.npc.src === "shop").length;
-        sub = `<div class="s">od NPC <b>${fromNpc}</b> z ${on.length}${r.notNpc.length ? ` · reszta craft z matsów z kupna` : ""}</div>`;
-      } else {
-        sub = `<div class="s">matsy ${k === "buy" ? "przez skup (MAX Buy)" : "od ręki (MIN Sell)"} · craft każdej części</div>`;
-      }
-      return `<div class="tile ${kind} ${best === k ? "best" : ""}">${best === k ? `<span class="badge ${kind}">najtaniej</span>` : ""}
-        <div class="t c-${kind}">${ico(kind)}${SET_WAY_LABEL[k]}</div>
-        <div class="v">${x.miss === on.length ? "—" : (x.est ? estMark : "") + fmt(x.sum)}${x.inc ? '<span class="missing">*</span>' : ""}</div>
-        ${sub}${x.miss ? `<div class="s missing">${x.miss} ${plural(x.miss, "część", "części", "części")} bez ceny — nie wliczone</div>` : ""}
-      </div>`;
-    };
-    const bars = SET_WAYS.filter((k) => t[k].miss < on.length);
-    const top = Math.max(1, ...bars.map((k) => t[k].sum));
-    const scale = bars.length >= 2 ? `<div class="scale">
-      <div class="muted small">Porównanie na jednej skali</div>
-      ${bars.map((k) => `<div class="bar-row ${best === k ? "best" : ""}">
-        <span class="c-${SET_WAY_KIND[k]}">${ico(SET_WAY_KIND[k])} ${k === "npc" ? "NPC + craft" : `Craft · ${k === "buy" ? "skup" : "kupno"}`}</span>
-        <div class="track"><div class="fill ${SET_WAY_KIND[k]}" style="width:${(t[k].sum / top * 100).toFixed(1)}%"></div></div>
-        <span class="num">${t[k].est ? estMark : ""}${best === k ? `<b>${fmt(t[k].sum)}</b>` : fmt(t[k].sum)}${t[k].inc || t[k].miss ? '<span class="missing">*</span>' : ""}</span>
-      </div>`).join("")}</div>` : "";
+    const WHY = { shield: "osobny bonus, nie część setu", dup: "drugi item na to samo miejsce", extra: "niepotrzebne do bonusu" };
+    const pieceVal = (p) => (way === "npc" ? p.cost.npc : { v: p.cost[way], src: "craft", inc: p.cost.inc[way], est: p.cost.est[way] });
+    const pieces = `<div class="pieces">${r.pieces.map((p) => {
+      const c = pieceVal(p), rec = bestRecipe(p.it.id);
+      return `<label class="piece ${p.on ? "on" : ""}"><span class="pt">${iconHtml(p.it)}<input type="checkbox" data-set-piece="${esc(set.id)}|${esc(p.it.id)}" ${p.on ? "checked" : ""} aria-label="Licz ${esc(p.it.name)}"></span>
+        <span>${rec ? `<a href="#r=${rec.id}">${esc(p.it.name)}</a>` : `<b>${esc(p.it.name)}</b>`}<br><span class="muted small">${SLOT_NAME[p.slot]}${p.alt && p.why ? `, ${WHY[p.why]}` : ""}</span></span>
+        <span class="pp ${c.v == null ? "muted" : c.src === "shop" ? "c-shop" : "c-" + col}">${c.v == null ? "brak ceny" : `${c.est ? "≈ " : ""}${fmt(c.v)}${c.inc ? missStar : ""}`}</span></label>`;
+    }).join("")}</div>`;
 
-    const WHY = { shield: "tarcza — osobny bonus, nie jest częścią setu", dup: "drugi item na to samo miejsce", extra: "nie jest potrzebne do bonusu" };
-    const pieceRows = r.pieces.map((p) => {
-      const c = p.cost, rec = bestRecipe(p.it.id);
-      const name = rec ? `<a href="#r=${rec.id}">${esc(p.it.name)}</a>` : esc(p.it.name);
-      const val = (k) => (c[k] == null ? '<span class="p na">—</span>'
-        : (c.est[k] ? estMark : "") + priceTag(k, c[k], p.on && ((k === "shop" && c.npc.src === "shop") || (k === "sell" && c.npc.src === "craft")), c.inc[k] ? '<span class="missing">*</span>' : "", 0, false));
-      const npcWay = c.npc.src === "shop" ? `<span class="c-shop">NPC${c.town ? ` · ${esc(c.town.town)}` : ""}</span>`
-        : c.npc.src === "craft" ? '<span class="tag-not-npc">nie od NPC · craft (kupno)</span>' : '<span class="tag-not-npc">nie od NPC · brak ceny</span>';
-      return `<tr class="${p.on ? "" : "off"}">
-        <td class="rt-main"><div class="item-cell"><input type="checkbox" data-set-piece="${esc(set.id)}|${esc(p.it.id)}" ${p.on ? "checked" : ""} aria-label="Licz ${esc(p.it.name)}">${iconHtml(p.it)}<div><div class="item-name">${name}</div>
-          <div class="item-sub">${SLOT_NAME[p.slot]}${p.alt && p.why ? ` · ${WHY[p.why]}` : ""}${rec ? "" : " · bez receptury"}</div>
-          <div class="item-sub">${npcWay}</div></div></div></td>
-        <td class="num" data-label="Craft skup">${val("buy")}</td><td class="num" data-label="Craft kupno">${val("sell")}</td><td class="num" data-label="NPC">${val("shop")}</td>
-      </tr>`;
-    }).join("");
+    const w = (k, title, d) => ({ k, kind: SET_WAY_KIND[k], t: title, d, v: t[k].sum, est: t[k].est, mark: setMarks(t[k]), off: none || t[k].miss === on.length });
+    const ways = [
+      w("buy", "Craft, matsy przez skup", "wystawiasz zlecenia i czekasz (MAX Buy)"),
+      w("sell", "Craft, matsy od ręki", "kupujesz od razu z rynku (MIN Sell)"),
+      w("npc", "NPC, reszta craft", fromNpc.length ? `${fromNpc.length} z ${on.length} ${plural(on.length, "części", "części", "części")} od NPC, reszta z matsów od ręki` : "żadnej z tych części nie ma u NPC"),
+    ];
 
-    const crafted = (col, onlyNotNpc) => on.filter((p) => p.cost.recipe[col] && (!onlyNotNpc || p.cost.npc.src === "craft"))
-      .map((p) => ({ recipe: p.cost.recipe[col], mult: 1 / p.cost.recipe[col].productQty / (p.cost.recipe[col].rate / 100), cols: [col] }));
-    const npcBought = on.filter((p) => p.cost.npc.src === "shop");
+    const crafts = on.filter((p) => p.cost.recipe[col] && !(way === "npc" && p.cost.npc.src === "shop"))
+      .map((p) => ({ recipe: p.cost.recipe[col], mult: 1 / p.cost.recipe[col].productQty / (p.cost.recipe[col].rate / 100) }));
+    const groups = [...(way === "npc" ? npcGroups(fromNpc.map((p) => ({ id: p.it.id, qty: 1 }))) : []), ...matGroups(boughtItems(crafts, col, memo), col, memo)];
+    const noWay = on.filter((p) => pieceVal(p).v == null);
+    const semis = semiHtml(craftedItems(crafts, col, memo));
 
+    const td = (p, k) => { const c = p.cost; return c[k] == null ? '<span class="p na">—</span>'
+      : (c.est[k] ? estMark : "") + priceTag(k, c[k], false, c.inc[k] ? missStar : "", 0, false); };
     box.innerHTML = `
-      <button class="btn ghost share-btn" data-copy-link title="Link z tym setem i Twoimi cenami (?ceny=…)">🔗 Kopiuj link z cenami</button>
+      <div class="crumbs"><span><a href="#">Start</a> / <a href="#sety" data-setgrade="${set.grade}">Sety ${GRADE_LABEL[set.grade] || ""}</a> / ${esc(set.name)}</span>
+        <button class="link-btn" data-copy-link title="Link z tym setem i Twoimi cenami (?ceny=…)">Kopiuj link z cenami</button></div>
       <div class="detail-head">
-        <div class="set-icons">${on.map((p) => iconHtml(p.it, "lg")).join("")}</div>
+        <div class="dh-main"><h1 class="h1">Set ${esc(set.name)} ${gradeHtml(set.grade)}</h1>
+          <div class="info">${SET_TYPE[set.type] || ""}, liczone ${on.length} z ${r.pieces.length} części</div></div>
+        <div class="dh-total"><span>${best === way ? "Najtaniej" : "Wybrana droga"}</span><div class="c-${kind}">${none || cur.miss === on.length ? "—" : `${cur.est ? "≈ " : ""}${fmt(cur.sum)}${cur.inc || cur.miss ? missStar : ""}`}</div></div>
       </div>
-      <div class="dh-main set-title">
-        <h1 class="h1">Set ${esc(set.name)} ${gradeHtml(set.grade)}</h1>
-        <div class="info muted">${SET_TYPE[set.type] || ""} · liczone ${on.length} z ${r.pieces.length} ${plural(r.pieces.length, "części", "części", "części")} · zaznacz części, które dają bonus setu</div>
-      </div>
-      ${setAvailable(set) ? "" : `<div class="verdict warn-v"><div class="v-title">Tego setu nie da się zdobyć w kalkulatorze</div>
-        <div class="v-sub">Części są na liście itemów C1 z lineage2wiki, ale żadnej części korpusu nie da się scraftować, kupić u NPC (także w Luxury Shop) ani nie ma jej na rynku. Możesz wpisać cenę ręcznie.</div></div>`}
+      ${setAvailable(set) ? "" : `<div class="notice" style="margin:0"><span><b>Tego setu nie da się zdobyć w kalkulatorze.</b> Żadnej części korpusu nie da się scraftować, kupić u NPC ani nie ma jej na rynku. Możesz wpisać cenę ręcznie.</span></div>`}
+      ${steps([
+        ["Których części potrzebujesz?", pieces],
+        ["Wybierz drogę", waysHtml(ways, way, best)],
+        ["Kup, czego potrzebujesz", (noWay.length ? `<p class="note-warn" style="margin:0 0 14px"><b>Bez ceny tą drogą:</b> ${noWay.map((p) => esc(p.it.name)).join(", ")}. Nie wliczamy ich do sumy.</p>` : "") + buyHtml(groups, `Lista zakupów: set ${set.name}`)],
+        ["Zrób półprodukty", semis],
+        crafts.length ? ["Zrób części", `<p>Otwórz część, żeby zobaczyć jej przepis: ${on.filter((p) => crafts.some((c) => c.recipe.productId === p.it.id)).map((p) => `<a href="#r=${bestRecipe(p.it.id).id}">${esc(p.it.name)}</a>`).join(", ")}.</p>`] : null,
+      ])}
       ${setBonusHtml(set, r)}
-      <div class="tiles">${tile("buy")}${tile("sell")}${tile("npc")}</div>
-      ${scale}
-      ${r.notNpc.length ? `<p class="set-note">Nie od NPC: ${r.notNpc.map((p) => `<b>${esc(p.it.name)}</b>${p.cost.npc.src ? "" : " (brak ceny)"}`).join(", ")}</p>`
-        : `<p class="set-note ok">Wszystkie części od NPC.</p>`}
-
-      <div class="section-title"><h2>Części setu</h2>
-        <span class="muted small">cena 1 szt. · podświetlona = użyta w wariancie NPC · <span class="missing">*</span> craft bez pełnych cen składników · ≈ z cenami szacowanymi</span></div>
-      <div class="table-scroll">
+      ${fold("setparts", "Porównanie części", "koszt każdej części każdą drogą", `<div class="table-scroll">
         <table class="grid set-page-table rtable" style="--cols:3">
-          <thead><tr><th>Część</th>
-            <th class="num grp-buy">${ico("buy")} Craft skup</th><th class="num grp-sell">${ico("sell")} Craft kupno</th><th class="num grp-shop">${ico("shop")} NPC</th></tr></thead>
-          <tbody>${pieceRows}</tbody>
+          <thead><tr><th>Część</th><th class="num grp-buy">Craft skup</th><th class="num grp-sell">Craft kupno</th><th class="num grp-shop">NPC</th></tr></thead>
+          <tbody>${r.pieces.map((p) => `<tr class="${p.on ? "" : "off"}">
+            <td class="rt-main"><div class="item-cell">${iconHtml(p.it)}<div><div class="item-name">${esc(p.it.name)}</div><div class="item-sub">${SLOT_NAME[p.slot]}${p.cost.town ? ` · NPC: ${esc(townLabel(p.cost.town))}` : ""}</div></div></div></td>
+            <td class="num" data-label="Craft skup">${td(p, "buy")}</td><td class="num" data-label="Craft kupno">${td(p, "sell")}</td><td class="num" data-label="NPC">${td(p, "shop")}</td></tr>`).join("")}</tbody>
           <tfoot><tr><td class="rt-main">Razem (${on.length})</td>
-            <td class="num c-buy" data-label="Craft skup">${t.buy.est ? estMark : ""}${fmt(t.buy.sum)}${setMarks(t.buy)}</td><td class="num c-sell" data-label="Craft kupno">${t.sell.est ? estMark : ""}${fmt(t.sell.sum)}${setMarks(t.sell)}</td>
-            <td class="num c-shop" data-label="NPC + craft" title="NPC + craft reszty (podświetlone ceny)">${t.npc.est ? estMark : ""}${fmt(t.npc.sum)}${setMarks(t.npc)}</td></tr></tfoot>
-        </table>
-      </div>
-
-      <details class="section" open>
-        <summary><h2>Lista zakupów — craft całego setu</h2><span class="muted small">matsy na wszystkie zaznaczone części (z szansą craftu)</span></summary>
-        <div class="table-scroll">${shoppingTableMulti([...crafted("buy"), ...crafted("sell")], memo)}</div>
-      </details>
-
-      <details class="section" open>
-        <summary><h2>Lista zakupów — NPC + craft reszty</h2><span class="muted small">części od NPC, reszta z matsów z kupna</span></summary>
-        ${npcBought.length ? `<div class="table-scroll"><table class="grid rtable" style="--cols:1"><thead><tr><th>Od NPC</th><th class="num">Cena</th></tr></thead><tbody>
-          ${npcBought.map((p) => `<tr><td class="rt-main"><div class="tree-name">${iconHtml(p.it)}<div><div>${esc(p.it.name)}</div>
-            <div class="unit-price muted">${p.cost.town ? esc(townLabel(p.cost.town)) : ""}</div></div></div></td>
-            <td class="num c-shop" data-label="Cena NPC">${fmt(p.cost.shop)}</td></tr>`).join("")}
-          </tbody></table></div>` : ""}
-        ${crafted("sell", true).length ? `<div class="table-scroll">${shoppingTableMulti(crafted("sell", true), memo, ["sell"])}</div>` : ""}
-      </details>`;
-    updateTabs();
+            ${[["buy", "Craft skup"], ["sell", "Craft kupno"], ["npc", "NPC + craft"]].map(([k, l]) => `<td class="num c-${SET_WAY_KIND[k]}" data-label="${l}">${t[k].est ? estMark : ""}${fmt(t[k].sum)}${setMarks(t[k])}</td>`).join("")}</tr></tfoot>
+        </table></div>`)}`;
   }
 
   // ---------- crystal page + purchase planner ----------
@@ -1807,108 +1801,36 @@
     return { cost: f[n], got: got[n], lines };
   }
 
-  function renderCrystalPage() {
-    const g = crystalPage.grade, cid = CRYSTAL_ID[g], it = state.items[cid];
-    const rows = crystalRows().filter((r) => r.it.grade === g && !r.missing);
-    const best = rows[0];
-    const sell = priceFor(cid, "sell").value, buy = marketPrice(cid, "buy");
-    const marketHtml = sell != null ? `<b>${fmt(sell)}</b>`
-      : `<input class="price-input" type="number" min="0" inputmode="numeric" placeholder="cena" data-both="${cid}" aria-label="Cena ${esc(it.name)}">`;
-    const diff = best && sell != null ? best.perCry - sell : null;
-    $("#crystal-detail").innerHTML = `
-      <div class="detail-head">
-        ${iconHtml(it, "lg")}
-        <div class="dh-main">
-          <h1 class="h1">${esc(it.name)} ${gradeHtml(g)}</h1>
-          <div class="info muted">Kryształ z crystallize itemów grade ${GRADE_LABEL[g]}${state.market[cid]?.alias ? ` · na rynku „${esc(state.market[cid].alias)}”` : ""}</div>
-        </div>
-      </div>
-      <div class="cards cry-top">
-        <div class="card prod">
-          <h3>Najtaniej po krystalizacji</h3>
-          ${best ? `<div class="big">${fmt(best.perCry, 1)} <span class="unit">/ cry</span></div>
-            <div class="row linkish" data-cry-open="${best.it.id}">${iconHtml(best.it)} <span>${esc(best.it.name)} → ${fmt(best.cry.qty)} cry</span></div>
-            <div class="row muted small">${srcHtml(best)} · koszt ${fmt(best.unit)}</div>`
-            : `<div class="muted">Brak itemów z pełnym kosztem.</div>`}
-        </div>
-        <div class="card sell">
-          <h3>Kryształ na rynku</h3>
-          <div class="row">kupno (MIN Sell) ${marketHtml}</div>
-          <div class="row">skup (MAX Buy) <b>${fmt(buy)}</b></div>
-          ${diff != null ? `<div class="row">crystallize jest <b class="${diff <= 0 ? "pos" : "neg"}">${diff <= 0 ? "taniej" : "drożej"} o ${fmt(Math.abs(diff), 1)}</b> / cry</div>` : ""}
-        </div>
-      </div>
-
-      <div class="section-title"><h2 class="h2">Planer zakupów</h2>
-        <span class="muted small">najmniejszy łączny koszt, nadmiar kryształów tylko gdy wychodzi taniej</span></div>
-      <div class="card plan">
-        <div class="plan-form">
-          <label class="plan-target">Potrzebuję <input id="plan-target" type="number" min="1" max="${PLAN_MAX}" step="1" inputmode="numeric" value="${crystalPage.target}"> kryształów</label>
-          <div class="chips">${Object.entries(PLAN_SRC).map(([s, label]) =>
-            `<label class="check"><input type="checkbox" data-plan-src="${s}" ${crystalPage.off[s] ? "" : "checked"}> ${label}</label>`).join("")}</div>
-        </div>
-        <div id="plan-out"></div>
-      </div>
-
-      <div class="section-title"><h2 class="h2">Najtańsze po krystalizacji</h2>
-        <button class="btn ghost" data-cry-all="${g}">Wszystkie w Krystalizacji →</button></div>
-      <div class="table-scroll">
-        <table class="grid">
-          <thead><tr><th>Item</th><th>Skąd</th><th class="num">Kryształy</th><th class="num">Koszt itemu</th><th class="num">Cena / cry</th></tr></thead>
-          <tbody>${rows.slice(0, 25).map((r) => `<tr ${state.byProduct.has(r.it.id) ? `data-cry-open="${r.it.id}" class="linkish"` : ""}>
-            <td><div class="item-cell">${iconHtml(r.it)}<div><div class="item-name">${esc(r.it.name)}</div><div class="item-sub">${esc(typeLabel(r.it))}</div></div></div></td>
-            <td>${srcHtml(r)}</td><td class="num">${fmt(r.cry.qty)}</td><td class="num">${fmt(r.unit)}</td><td class="num"><b>${fmt(r.perCry, 1)}</b></td>
-          </tr>`).join("") || `<tr><td colspan="5" class="empty-row">Brak itemów z pełnym kosztem.</td></tr>`}</tbody>
-        </table>
-      </div>`;
-    renderPlan();
-  }
-
+  /** Two offers side by side: all crystals from the market, or the cheapest items to crystallize. */
   function renderPlan() {
     const out = $("#plan-out");
     if (!out) return;
-    const g = crystalPage.grade, cid = CRYSTAL_ID[g];
-    const n = crystalPage.target;
+    const g = crystalPage.grade, cid = CRYSTAL_ID[g], n = crystalPage.target;
     const opts = planOptions(g);
+    const res = opts.length ? solvePlan(opts, n) : null;
+    const sell = priceFor(cid, "sell").value, buy = marketPrice(cid, "buy");
+    const all = sell != null ? sell * n : null;
+    const win = cheapest([["market", all], ["plan", res?.cost ?? null]]);
+    const save_ = all != null && res ? Math.abs(all - res.cost) : 0;
+    const head = (k, title) => `<div class="ot">${win === k ? "Najtaniej: " : ""}${win === k ? title.toLowerCase() : title}</div>`;
+    const gain = (k) => (win === k && save_ >= 1 ? ` Oszczędzasz ${fmt(save_)}.` : "");
     const excluded = crystalPage.excluded.filter((id) => state.items[id]);
-    const exHtml = excluded.length ? `<p class="muted small plan-ex">Wykluczone: ${excluded.map((id) =>
-      `<button class="pill-btn" data-plan-inc="${id}" title="Przywróć do planu">${esc(itemName(id))} ✕</button>`).join(" ")}</p>` : "";
-    if (!opts.length) { out.innerHTML = `<p class="muted">Brak kryształów z zaznaczonych źródeł — zaznacz więcej źródeł powyżej.</p>${exHtml}`; return; }
-    const res = solvePlan(opts, n);
-    const surplus = res.got - n;
-    const sell = priceFor(cid, "sell").value;
-    const marketAll = sell != null ? sell * n : null;
-    out.innerHTML = `
-      <div class="table-scroll">
-        <table class="grid plan-table">
-          <thead><tr><th>Kup</th><th>Skąd</th><th class="num">Ile szt.</th><th class="num">Kryształy</th><th class="num">Koszt</th><th class="num">Cena / cry</th><th></th></tr></thead>
-          <tbody>${res.lines.map(({ o, k }) => {
-            const item = o.crystal ? state.items[cid] : o.row.it;
-            return `<tr>
-              <td><div class="item-cell">${iconHtml(item)}<div><div class="item-name ${!o.crystal && state.byProduct.has(item.id) ? "linkish" : ""}" ${!o.crystal ? `data-cry-open="${item.id}"` : ""}>${esc(item.name)}</div>
-                <div class="item-sub">${fmt(o.qty)} cry / szt. · ${fmt(o.cost)} / szt.</div></div></div></td>
-              <td>${o.crystal ? `<span class="tag">rynek</span> kryształ` : srcHtml(o.row)}</td>
-              <td class="num"><b>${fmt(k)}</b></td>
-              <td class="num">${fmt(k * o.qty)}</td>
-              <td class="num">${fmt(k * o.cost)}</td>
-              <td class="num">${fmt(o.cost / o.qty, 1)}</td>
-              <td><button class="link-btn small" data-plan-ex="${o.key}" title="Nie kupuj tego — policz plan bez niego">wyklucz</button></td>
-            </tr>`;
-          }).join("")}</tbody>
-          <tfoot><tr>
-            <td colspan="3">Razem</td>
-            <td class="num">${fmt(res.got)}${surplus > 0 ? ` <span class="muted small">(+${fmt(surplus)} nadmiaru)</span>` : ""}</td>
-            <td class="num">${fmt(res.cost)}</td>
-            <td class="num">${fmt(res.cost / res.got, 1)}</td><td></td>
-          </tr></tfoot>
-        </table>
+    out.innerHTML = `<div class="offers">
+      <div class="offer sell ${win === "market" ? "best" : ""}">${head("market", "Kup na rynku")}
+        ${all != null ? `<div class="ov">${fmt(all)}</div><p>${fmt(n)} szt. po <span class="editable" ${editAttrs(cid, "sell")}>${fmt(sell)}</span>.${gain("market")}</p>${buy != null ? `<p class="muted">Przez skup po ${fmt(buy)}: ${fmt(buy * n)}, ale trzeba czekać.</p>` : ""}`
+          : `<p class="muted" style="margin:6px 0 10px">Nikt nie wystawia tego kryształu. Znasz cenę?</p><input class="price-input" type="number" min="0" inputmode="numeric" placeholder="cena" data-both="${cid}" aria-label="Cena ${esc(itemName(cid))}">`}
       </div>
-      <div class="plan-sum">
-        <span>Za ${fmt(n)} potrzebnych kryształów: <b>${fmt(res.cost)}</b> adeny (${fmt(res.cost / n, 1)} / cry)</span>
-        ${marketAll != null ? `<span>Kupno ${fmt(n)} kryształów na rynku: <b>${fmt(marketAll)}</b> ·
-          <b class="${marketAll >= res.cost ? "pos" : "neg"}">${marketAll >= res.cost ? "oszczędzasz" : "drożej o"} ${fmt(Math.abs(marketAll - res.cost))}</b></span>` : ""}
-      </div>
-      ${exHtml}`;
+      <div class="offer ${win === "plan" ? "best" : ""}">${head("plan", "Kup itemy i skrystalizuj")}
+        ${res ? `<div class="ov">${fmt(res.cost)}</div>
+          <p>${fmt(res.got)} szt. po ${fmt(res.cost / res.got, 1)}${res.got > n ? `, nadmiar ${fmt(res.got - n)}` : ""}.${gain("plan")}</p>
+          ${res.lines.map(({ o, k }) => {
+            const item = o.crystal ? state.items[cid] : o.row.it, rec = !o.crystal && bestRecipe(item.id);
+            return `<div class="mat">${iconHtml(item)}<div>${fmt(k)} × ${rec ? `<a href="#r=${rec.id}">${esc(item.name)}</a>` : esc(item.name)}
+              <div class="q">${o.crystal ? "kryształ z rynku" : srcHtml(o.row)} · ${fmt(k * o.qty)} kryształów · <button class="link-btn" data-plan-ex="${o.key}" title="Policz plan bez tego itemu">pomiń</button></div></div>
+              <span class="sum">${fmt(k * o.cost)}</span></div>`;
+          }).join("")}` : `<p class="muted" style="margin-top:6px">Brak itemów z zaznaczonych źródeł. Zaznacz więcej źródeł poniżej.</p>`}
+        ${excluded.length ? `<div class="plan-ex muted">Pominięte: ${excluded.map((id) => `<button class="mode-btn" data-plan-inc="${id}" title="Przywróć do planu">${esc(itemName(id))} ✕</button>`).join("")}</div>` : ""}
+      </div></div>`;
   }
 
   // ---------- events ----------
@@ -1943,8 +1865,6 @@
     });
     document.addEventListener("keydown", (e) => {
       if (e.key === "/" && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); search.focus(); }
-      if (e.key === "Enter" && document.activeElement.matches?.("tr[data-open]")) openRecipe(document.activeElement.dataset.open);
-      if (e.key === "Enter" && document.activeElement.matches?.("tr[data-go]")) go(document.activeElement.dataset.go);
     });
 
     document.addEventListener("click", (e) => {
@@ -1973,16 +1893,35 @@
         inp.select();
         return;
       }
-      const navEl = t.closest("[data-nav]");
-      if (navEl) { e.preventDefault(); nav(navEl.dataset.nav); return; }
+      // a start tile or breadcrumb opens the item list already filtered
+      const kd = t.closest("[data-kind]");
+      if (kd) Object.assign(catalog, { cat: kd.dataset.kind, grade: kd.dataset.kgrade || "", sub: "", armor: "", src: "", q: "" });
+      const sgr = t.closest("[data-setgrade]");
+      if (sgr) setView.grade = sgr.dataset.setgrade;
+      const a0 = t.closest('a[href^="#"]');
+      if (a0) {
+        if (e.ctrlKey || e.metaKey || e.shiftKey) return; // new tab or window: leave it to the browser
+        e.preventDefault();
+        go(a0.getAttribute("href") === "#" ? "" : a0.getAttribute("href"));
+        return;
+      }
+      const wy = t.closest("[data-way]");
+      if (wy) { state.way = wy.dataset.way; rerender(); $(`[data-way="${state.way}"]`)?.focus({ preventScroll: true }); return; }
+      if (t.closest("[data-copy-list]")) { copyList(); return; }
+      const fx = t.closest("[data-fix]");
+      if (fx) {
+        const id = fx.dataset.fix;
+        if (fx.dataset.v) { setPrice(id, "sell", fx.dataset.v); invalidate(); toast(`Zapisano cenę: ${itemName(id)}`); }
+        else { state.opts.okPrices = [...(state.opts.okPrices || []), `${id}:${state.market[id].sell}`]; save(LS_OPTS, state.opts); }
+        renderPrices();
+        return;
+      }
       const c = t.closest("[data-cat]");
       if (c) { catalog.cat = c.dataset.cat; catalog.sub = ""; catalog.armor = ""; renderCatalog(); return; }
       const g = t.closest("[data-grade]");
       if (g) { catalog.grade = g.dataset.grade; renderCatalog(); return; }
       const a = t.closest("[data-armor]");
       if (a) { catalog.armor = a.dataset.armor; catalog.sub = ""; renderCatalog(); return; }
-      const cg = t.closest("[data-cgrade]");
-      if (cg) { cryView.grade = cg.dataset.cgrade; renderCrystals(); return; }
       const sg = t.closest("[data-sgrade]");
       if (sg) { setView.grade = sg.dataset.sgrade; renderSets(); return; }
       const st = t.closest("[data-stype]");
@@ -2018,13 +1957,9 @@
         crystalPage.excluded = crystalPage.excluded.filter((id) => id !== pi.dataset.planInc);
         save(LS_PLAN, crystalPage); renderPlan(); return;
       }
-      const ca = t.closest("[data-cry-all]");
-      if (ca) { cryView.grade = ca.dataset.cryAll; cryView.src = ""; nav("crystals"); return; }
       if (t.closest("input, label, select")) return;
       const co = t.closest("[data-cry-open]");
       if (co && state.byProduct.has(co.dataset.cryOpen)) { openProduct(co.dataset.cryOpen); return; }
-      const row = t.closest("tr[data-open]");
-      if (row) { openRecipe(row.dataset.open); return; }
       const rb = t.closest("[data-recipe]");
       if (rb) { openRecipe(rb.dataset.recipe); return; }
       const prodBtn = t.closest("[data-product]");
@@ -2041,7 +1976,7 @@
         if (next) state.modes[id] = next; else delete state.modes[id];
         save(LS_MODES, state.modes);
         invalidate();
-        renderDetail();
+        rerender();
         return;
       }
       if (t.dataset.reset) {
@@ -2065,9 +2000,10 @@
       }
     });
 
-    // missing-panel open/close is remembered
+    // open panels stay open when the page is rendered again
     document.addEventListener("toggle", (e) => {
-      if (e.target.classList?.contains("missing-box")) { catalog.missingOpen = e.target.open; save(LS_CATALOG, catalog); }
+      const key = e.target.dataset?.fold;
+      if (key) state.folds[e.target.open ? "add" : "delete"](key);
     }, true);
 
     // Enter in a price field commits it; Escape leaves an edited price as it was
