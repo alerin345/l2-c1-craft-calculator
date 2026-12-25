@@ -2289,6 +2289,12 @@
     return m ? CRYSTAL_ID[m[1].toLowerCase()] : null;
   }
 
+  /** Icon of an enchant scroll. The game's file names are swapped: weapon scrolls use the "armor" picture and vice versa. */
+  function scrollIcon(name) {
+    const m = /enchant (weapon|armor)/i.exec(name);
+    return m ? `etc_scroll_of_enchant_${m[1].toLowerCase() === "weapon" ? "armor" : "weapon"}_i00` : undefined;
+  }
+
   // ---------- init ----------
   async function init() {
     const [data, prices, duals, crystals, shops, luxury, sets] = await Promise.all([
@@ -2343,7 +2349,7 @@
       if (!id) {
         // market item not used in any recipe (e.g. enchant scrolls) — keep it for the prices view
         id = "m:" + norm(p.name).replace(/ /g, "-");
-        state.items[id] = { id, name: p.name };
+        state.items[id] = { id, name: p.name, icon: scrollIcon(p.name) };
       }
       state.market[id] = { buy: p.buy, sell: p.sell, last: p.last, change: p.change, alias: p.alias, moves: p.moves };
     }
