@@ -1,0 +1,193 @@
+{
+ "source": "https://lineage2wiki.org/c1/item/",
+ "sets": [
+  {
+   "pieces": [
+    "58",
+    "59",
+    "47"
+   ],
+   "bonus": [
+    "odporność na truciznę +20%"
+   ],
+   "optional": [
+    "628"
+   ],
+   "shield": "dodatkowy bonus (lineage2wiki nie podaje jaki)"
+  },
+  {
+   "pieces": [
+    "394",
+    "416",
+    "2422"
+   ],
+   "bonus": [
+    "Max MP +80"
+   ]
+  },
+  {
+   "pieces": [
+    "436",
+    "469",
+    "2447"
+   ],
+   "bonus": [
+    "M.Atk +10,25%",
+    "regeneracja MP −5%"
+   ]
+  },
+  {
+   "pieces": [
+    "395",
+    "417",
+    "2424"
+   ],
+   "bonus": [
+    "Max MP +91,81"
+   ]
+  },
+  {
+   "pieces": [
+    "352",
+    "2378",
+    "2411"
+   ],
+   "bonus": [
+    "P.Def +5%",
+    "Max HP +153"
+   ],
+   "optional": [
+    "2493"
+   ],
+   "shield": "dodatkowy bonus (lineage2wiki nie podaje jaki)"
+  },
+  {
+   "pieces": [
+    "437",
+    "470",
+    "2450"
+   ],
+   "bonus": [
+    "INT −1",
+    "WIT +1",
+    "Speed +7"
+   ]
+  },
+  {
+   "pieces": [
+    "397",
+    "2387",
+    "62"
+   ],
+   "bonus": [
+    "Evasion +4"
+   ]
+  },
+  {
+   "pieces": [
+    "354",
+    "381",
+    "2413"
+   ],
+   "bonus": [
+    "odporność na sztylety +6%"
+   ],
+   "optional": [
+    "2495"
+   ],
+   "shield": "dodatkowy bonus (lineage2wiki nie podaje jaki)"
+  },
+  {
+   "pieces": [
+    "439",
+    "471",
+    "2454"
+   ],
+   "bonus": [
+    "P.Def +5,26%",
+    "Casting Speed +15%"
+   ]
+  },
+  {
+   "pieces": [
+    "398",
+    "418",
+    "2431"
+   ],
+   "bonus": [
+    "STR +4",
+    "CON −1"
+   ]
+  },
+  {
+   "pieces": [
+    "60",
+    "517"
+   ],
+   "bonus": [
+    "limit wagi +5795"
+   ],
+   "optional": [
+    "107"
+   ],
+   "shield": "dodatkowy bonus (lineage2wiki nie podaje jaki)"
+  },
+  {
+   "pieces": [
+    "441",
+    "472",
+    "2459"
+   ],
+   "bonus": [
+    "INT +4",
+    "WIT −1",
+    "Max HP −269,65"
+   ]
+  },
+  {
+   "pieces": [
+    "400",
+    "420",
+    "2436"
+   ],
+   "bonus": [
+    "P.Def +5,26%"
+   ]
+  },
+  {
+   "pieces": [
+    "401",
+    "2437"
+   ],
+   "bonus": [
+    "M.Def +5,26%"
+   ]
+  },
+  {
+   "pieces": [
+    "356",
+    "2414"
+   ],
+   "bonus": [
+    "Max HP +269,65"
+   ],
+   "optional": [
+    "2497"
+   ],
+   "shield": "dodatkowy bonus (lineage2wiki nie podaje jaki)"
+  },
+  {
+   "pieces": [
+    "442",
+    "473",
+    "2463"
+   ],
+   "bonus": [
+    "INT −1",
+    "WIT +1",
+    "P.Def +5,26%",
+    "Max MP +170,62"
+   ]
+  }
+ ]
+}

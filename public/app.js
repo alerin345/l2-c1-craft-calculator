@@ -29,7 +29,7 @@
     shopTowns: {},        // id -> [town] where an NPC shop sells it (duals.json)
     selected: null,       // recipe id
     collapsed: new Set(),
-    setInfo: { byPiece: {} }, // data/sets.json: armor set bonuses, by piece id
+    knownSets: [],        // data/sets.json: armor sets with a bonus {pieces, optional, bonus, shield}
   };
   const catalog = Object.assign(
     { cat: "", grade: "", armor: "", sub: "", src: "", sort: "grade", sortDual: "cry", q: "", onlyMarket: false, onlyComplete: false, missingOpen: true },
@@ -1432,7 +1432,27 @@
   }
   const titleCase = (s) => s.replace(/\b[a-z]/g, (c) => c.toUpperCase());
 
-  /** All guessed sets: [{id, name, grade, type, pieces: [{it, slot, alt}]}]. */
+  const WEARABLE = ["chest", "onepiece"];
+  /**
+   * Puts a set from data/sets.json on the guessed one with the same top: the pieces giving the bonus are
+   * on (added when their names differ, e.g. Elven Mithril Gloves in the Mithril robe set), the rest off.
+   */
+  function applyKnownSet(sets, info) {
+    const set = sets.find((x) => x.pieces.some((p) => WEARABLE.includes(p.slot) && info.pieces.includes(p.it.id)));
+    if (!set) return;
+    set.info = info;
+    for (const id of [...info.pieces, ...(info.optional || [])]) {
+      const it = state.items[id], sl = it && armorSlot(it);
+      if (sl && !set.pieces.some((p) => p.it.id === id)) set.pieces.push({ it, slot: sl.slot });
+    }
+    for (const p of set.pieces) {
+      p.alt = !info.pieces.includes(p.it.id);
+      p.why = !p.alt ? "" : p.slot === "shield" ? "shield" : "extra";
+    }
+    set.pieces.sort((a, b) => SLOT_ORDER.indexOf(a.slot) - SLOT_ORDER.indexOf(b.slot) || a.alt - b.alt);
+  }
+
+  /** All sets: [{id, name, grade, type, pieces: [{it, slot, alt}], info?}], guessed from item names. */
   function armorSets() {
     if (setCache) return setCache;
     const groups = new Map();
@@ -1475,6 +1495,7 @@
         sets.push({ id, name: base + (many ? ` (${SET_TYPE[type]})` : ""), grade: grp.grade, type, pieces });
       }
     }
+    for (const info of state.knownSets) applyKnownSet(sets, info);
     setCache = sets;
     return sets;
   }
@@ -1491,8 +1512,7 @@
   const pieceOn = (set, p) => {
     const o = setView.off[set.id]?.[p.it.id];
     if (o != null) return !o;
-    const info = setInfo(set); // known set: exactly the pieces that give the bonus
-    return info?.pieces ? info.pieces.includes(p.it.id) : !p.alt;
+    return !p.alt;
   };
 
   /**
@@ -1598,13 +1618,8 @@
 
   /** lineage2wiki C1 page of an item, e.g. https://lineage2wiki.org/c1/item/439/karmian-tunic/ */
   const wikiUrl = (it) => `https://lineage2wiki.org/c1/item/${it.id}/${it.name.toLowerCase().replace(/[^a-z0-9 -]/g, "").trim().replace(/\s+/g, "-")}/`;
-  /** Data of a set from data/sets.json, matched by the id of any of its pieces: {name, pieces, bonus, shield?}. */
-  function setInfo(set) {
-    for (const p of set.pieces) { const i = state.setInfo.byPiece[p.it.id]; if (i) return i; }
-    return null;
-  }
   function setBonusHtml(set, r) {
-    const info = setInfo(set);
+    const info = set.info;
     if (info) {
       return `<div class="card set-bonus">
         <h3>Bonus setu${info.name ? ` · ${esc(info.name)}` : ""}</h3>
@@ -1615,7 +1630,7 @@
     }
     return `<div class="card set-bonus">
       <h3>Bonus setu</h3>
-      <div class="muted small">Brak opisu bonusu w danych kalkulatora. Bonus i wymagane części sprawdzisz na lineage2wiki:
+      <div class="muted small">lineage2wiki nie podaje bonusu dla tego setu w C1 — części dobrane po nazwie:
         ${r.pieces.filter((p) => !p.alt).map((p) => `<a href="${esc(wikiUrl(p.it))}" target="_blank" rel="noopener">${esc(p.it.name)}</a>`).join(" · ")}</div>
     </div>`;
   }
@@ -1655,7 +1670,7 @@
         <span class="num">${t[k].est ? estMark : ""}${best === k ? `<b>${fmt(t[k].sum)}</b>` : fmt(t[k].sum)}${t[k].inc || t[k].miss ? '<span class="missing">*</span>' : ""}</span>
       </div>`).join("")}</div>` : "";
 
-    const WHY = { shield: "tarcza — osobny bonus, nie jest częścią setu", dup: "drugi item na to samo miejsce" };
+    const WHY = { shield: "tarcza — osobny bonus, nie jest częścią setu", dup: "drugi item na to samo miejsce", extra: "nie jest potrzebne do bonusu" };
     const pieceRows = r.pieces.map((p) => {
       const c = p.cost, rec = bestRecipe(p.it.id);
       const name = rec ? `<a href="#r=${rec.id}">${esc(p.it.name)}</a>` : esc(p.it.name);
@@ -2104,7 +2119,7 @@
         const set = armorSets().find((x) => x.id === sid), p = set?.pieces.find((x) => x.it.id === pid);
         if (p) {
           const o = Object.assign({}, setView.off[sid]);
-          const info = setInfo(set), def = info?.pieces ? info.pieces.includes(pid) : !p.alt;
+          const def = !p.alt;
           if (t.checked === def) delete o[pid]; else o[pid] = !t.checked;
           if (Object.keys(o).length) setView.off[sid] = o; else delete setView.off[sid];
           save(LS_SETS, setView);
@@ -2218,9 +2233,9 @@
       fetch("data/crystals.json").then((r) => r.json()).catch(() => null),
       fetch("data/shops.json").then((r) => r.json()).catch(() => null), // materials sold by NPCs (gemstones…)
       fetch("data/luxury.json").then((r) => r.json()).catch(() => null), // Luxury Shop: items for crystals
-      fetch("data/sets.json").then((r) => r.json()).catch(() => null), // armor set bonuses (optional)
+      fetch("data/sets.json").then((r) => r.json()).catch(() => null), // armor set bonuses
     ]);
-    for (const info of sets?.sets || []) for (const id of [...(info.pieces || []), ...(info.optional || [])]) state.setInfo.byPiece[id] = info;
+    state.knownSets = sets?.sets || [];
     if (shops) Object.assign(state.shopTowns, shops.shops);
     state.items = data.items;
     state.recipes = data.recipes;
