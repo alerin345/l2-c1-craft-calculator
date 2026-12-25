@@ -390,13 +390,27 @@
   const includeIngredient = (id) => !isQuestOnly(id) && (state.opts.recipeCost || !isRecipeItem(id));
 
   /**
+   * A buy order (MAX Buy) below this share of the item's own craft cost is not a price anyone sells at,
+   * e.g. Varnish of Purity: orders at 4 100 (what an NPC pays), while its materials cost about 22 000.
+   */
+  const LOW_BUY = 0.75;
+  /** Price to use instead of such a buy order: the market offer or the NPC shop, whichever is cheaper. */
+  function withoutLowBuy(id) {
+    const sell = marketPrice(id, "sell");
+    const shop = state.opts.useShop && inShop(id) ? shopPrice(id) : null;
+    if (shop != null && (sell == null || shop < sell)) return { value: shop, source: "shop" };
+    return { value: sell, source: sell != null ? "fallback" : null };
+  }
+
+  /**
    * Unit cost of obtaining one `id` in column `col`; memoised per render.
+   * `low` is a rejected buy order (see LOW_BUY); your own price is never rejected.
    * `missing` / `est` count the ingredients without any price / with an estimated one.
    */
   function evalItem(id, col, memo, stack = new Set()) {
     const key = col + ":" + id;
     if (memo.has(key)) return memo.get(key);
-    const p = priceFor(id, col);
+    let p = priceFor(id, col), low = null;
     const rec = stack.has(id) ? null : bestRecipe(id);
     let craftUnit = null, craftMissing = 0, craftEst = 0;
     if (rec) {
@@ -411,6 +425,11 @@
       }
       stack.delete(id);
       craftUnit = sum / rec.productQty / (rec.rate / 100);
+    }
+    if (col === "buy" && p.source === "market" && craftUnit != null && !craftMissing && !craftEst
+      && p.value < craftUnit * LOW_BUY && !("buy" in (state.overrides[id] || {}))) {
+      low = p.value;
+      p = withoutLowBuy(id);
     }
     // items sold in a town NPC shop always take the cheaper of shop/craft unless forced per item
     const mode = state.modes[id] || (shopTowns(id) && inShop(id) ? "auto" : state.opts.strategy);
@@ -432,8 +451,8 @@
     }
 
     const res = decision === "craft"
-      ? { unit: craftUnit, decision, missing: craftMissing, est: craftEst, recipe: rec, price: p, craftUnit }
-      : { unit: p.value ?? 0, decision, missing: decision === "missing" ? 1 : 0, est: 0, recipe: rec, price: p, craftUnit };
+      ? { unit: craftUnit, decision, missing: craftMissing, est: craftEst, recipe: rec, price: p, craftUnit, low }
+      : { unit: p.value ?? 0, decision, missing: decision === "missing" ? 1 : 0, est: 0, recipe: rec, price: p, craftUnit, low };
     memo.set(key, res);
     return res;
   }
@@ -596,7 +615,7 @@
 
   // ---------- catalog ----------
   let catalogCache = null; // rows are recomputed only when prices/options change
-  function invalidate() { catalogCache = null; ratioCache = null; cryCache = null; cryUnitCache.clear(); }
+  function invalidate() { catalogCache = null; ratioCache = null; cryCache = null; cryUnitCache.clear(); priceMemo.clear(); }
 
   function catalogRows() {
     if (catalogCache) return catalogCache;
@@ -924,7 +943,7 @@
       if (id === ADENA_ID) fee.rows.push({ id, qty, unit: 1, src: "adena" });
       else if (r.decision === "missing") none.rows.push({ id, qty, unit: null, src: "missing" });
       else if (r.price.source === "shop") npc.push({ id, qty });
-      else market.rows.push({ id, qty, unit: r.unit, src: r.price.source, est: r.price.est, col });
+      else market.rows.push({ id, qty, unit: r.unit, src: r.price.source, est: r.price.est, col, low: r.low });
     }
     return [none, market, ...npcGroups(npc), fee].filter((g) => g.rows.length);
   }
@@ -945,7 +964,7 @@
         : craftable ? `<a href="#r=${bestRecipe(r.id).id}">${esc(itemName(r.id))}</a>` : esc(itemName(r.id));
       const price = r.src === "missing" ? "" : r.src === "adena" ? "" : r.est ? ` po <span title="${esc(estTitle(r.est))}">≈ ${unitFmt(r.unit)}</span>`
         : r.src === "shop" || r.src === "lux" ? ` po ${unitFmt(r.unit)}`
-          : ` po <span class="editable" ${editAttrs(r.id, r.col)}>${unitFmt(r.unit)}</span>${r.src === "fallback" ? ` (z ceny ${r.col === "buy" ? "kupna" : "skupu"})` : ""}`;
+          : ` po <span class="editable" ${editAttrs(r.id, r.col)}>${unitFmt(r.unit)}</span>${r.low != null ? ` (cena z rynku, skup po ${fmt(r.low)} to za mało)` : r.src === "fallback" ? ` (z ceny ${r.col === "buy" ? "kupna" : "skupu"})` : ""}`;
       return `<div class="mat">${iconHtml(state.items[r.id])}<div>${name}<div class="q">${roundUp(r.qty)} szt.${price}</div>${r.src === "shop" ? townPick(r.id) : ""}</div>
         ${r.src === "missing" ? `<input class="price-input" type="number" min="0" inputmode="numeric" placeholder="cena" data-both="${esc(r.id)}" aria-label="Cena ${esc(itemName(r.id))}">`
           : `<span class="sum">${r.est ? estMark : ""}${fmt(r.unit * r.qty)}</span>`}</div>`;
@@ -959,12 +978,12 @@
   const townPick = (id) => ((shopTowns(id) || []).length > 1 ? townSelect(id) : "");
 
   /** Rows "Cord, 96 szt.: 120 Thread, 9,6 Steel" for the intermediates. */
-  function semiHtml(crafted) {
+  function semiHtml(crafted, col, memo) {
     return [...crafted].map(([id, qty]) => {
       const rec = bestRecipe(id), k = qty / rec.productQty / (rec.rate / 100);
-      const mode = state.modes[id];
+      const mode = state.modes[id], low = col === "buy" ? evalItem(id, col, memo).low : null;
       return `<div class="mat">${iconHtml(state.items[id])}<div><a href="#r=${rec.id}">${esc(itemName(id))}</a>
-        <div class="q">${rec.ingredients.filter((i) => includeIngredient(i.id)).map((i) => `${roundUp(i.qty * k)} ${esc(itemName(i.id))}`).join(", ")}${rec.rate < 100 ? ` · szansa ${rec.rate}%` : ""}</div></div>
+        <div class="q">${rec.ingredients.filter((i) => includeIngredient(i.id)).map((i) => `${roundUp(i.qty * k)} ${esc(itemName(i.id))}`).join(", ")}${rec.rate < 100 ? ` · szansa ${rec.rate}%` : ""}${low != null ? ` · skup po ${fmt(low)} to za mało, liczymy craft` : ""}</div></div>
         <button class="mode-btn ${mode || ""}" data-mode="${id}" title="auto: co taniej; craft: zawsze craftuj; kup: zawsze kupuj gotowy">${mode === "craft" ? "zawsze craft" : "auto"}</button>
         <span class="sum">${roundUp(qty)} szt.</span></div>`;
     }).join("");
@@ -1034,7 +1053,7 @@
     } else {
       const entry = [{ recipe, mult: count }];
       groups = matGroups(boughtItems(entry, way, memo), way, memo);
-      semis = semiHtml(craftedItems(entry, way, memo));
+      semis = semiHtml(craftedItems(entry, way, memo), way, memo);
       const ings = recipe.ingredients.filter((i) => includeIngredient(i.id)).map((i) => `${fmtQty(i.qty * count)} ${esc(itemName(i.id))}`).join(", ");
       make = [dual ? "Połącz miecze u Blacksmitha" : `Zrób ${esc(prod.name)}`, `<p>${ings}.</p>
         <p class="muted">${dual ? "Dwa miecze i opłata w adenie dają gotowy dual." : `Szansa ${recipe.rate}%, Create Item poziom ${recipe.level}, ${recipe.mp} MP.`}${recipe.productQty > 1 || count > 1 ? ` ${count} × craft daje ${fmtQty(outQty)} szt.` : ""}${recipe.rate < 100
@@ -1213,7 +1232,7 @@
           return `<td class="num" ${L} title="${esc(estTitle(r.price.est))}"><input class="price-input inline est-in" type="number" min="0" inputmode="numeric" placeholder="≈ ${fmt(r.unit)}" data-both="${id}" aria-label="Cena ${esc(it.name)}"></td>`;
         }
         const fb = r.price.source === "fallback";
-        const title = fb ? ` title="brak ceny ${COL_LABEL[col]} — użyto ceny z drugiej kolumny · kliknij, aby zmienić"` : "";
+        const title = r.low != null ? ` title="skup po ${fmt(r.low)} to za mało (dużo poniżej kosztu craftu), użyto ceny z rynku"` : fb ? ` title="brak ceny ${COL_LABEL[col]} — użyto ceny z drugiej kolumny · kliknij, aby zmienić"` : "";
         return `<td class="num" ${L}${title}><span class="p best ${col} ${fb ? "fallback" : ""} editable" ${editAttrs(id, col)}>${fmt(r.unit, digits(r.unit))}</span></td>`;
       };
       const sumCell = (col, sep = "") => {
@@ -1246,6 +1265,7 @@
     return rows.join("");
   }
 
+  const priceMemo = new Map(); // costs behind the notes in the price tables, dropped by invalidate()
   function priceRow(id, extra = "") {
     const it = state.items[id] || { name: id };
     const m = state.market[id];
@@ -1259,9 +1279,10 @@
     const over = (col) => (Object.prototype.hasOwnProperty.call(o, col) ? "overridden" : "");
     const shop = shopPrice(id);
     const craftable = state.byProduct.has(id);
+    const eff = craftable ? evalItem(id, "buy", priceMemo) : null;
     return `<tr>
       <td class="rt-main"><div class="tree-name">${iconHtml(it)}<span class="${craftable ? "linkish" : ""}" ${craftable ? `data-product="${id}"` : ""}>${esc(it.name)}${m?.alias ? ` <span class="muted small">(${esc(m.alias)})</span>` : ""}</span></div></td>
-      <td class="num" data-label="Skup"><input class="price-input ${over("buy")}" type="number" min="0" inputmode="numeric" data-price="${id}" data-col="buy" aria-label="Skup ${esc(it.name)}" value="${val("buy")}" ${ph("buy")}></td>
+      <td class="num" data-label="Skup"><input class="price-input ${over("buy")}" type="number" min="0" inputmode="numeric" data-price="${id}" data-col="buy" aria-label="Skup ${esc(it.name)}" value="${val("buy")}" ${ph("buy")}>${eff?.low != null ? `<div class="town" title="Skup dużo poniżej kosztu craftu. Wpisz własną cenę, żeby jej użyć.">za niska, liczymy ${fmt(eff.unit)}</div>` : ""}</td>
       <td class="num" data-label="Kupno"><input class="price-input ${over("sell")}" type="number" min="0" inputmode="numeric" data-price="${id}" data-col="sell" aria-label="Kupno ${esc(it.name)}" value="${val("sell")}" ${ph("sell")}></td>
       ${extra}
       <td class="num rt-wide" data-label="NPC">${shop ? `<label class="check shop-check" title="${shopTowns(id) ? `Sklep NPC: ${esc(townsTitle(id))}` : "Zaznacz, jeśli item można kupić u NPC"}"><span class="c-shop">${fmt(shop)}</span> <input type="checkbox" data-shop="${id}" ${inShop(id) ? "checked" : ""}> w sklepie</label>${townSelect(id)}` : '<span class="muted">—</span>'}</td>
@@ -1699,7 +1720,7 @@
       .map((p) => ({ recipe: p.cost.recipe[col], mult: 1 / p.cost.recipe[col].productQty / (p.cost.recipe[col].rate / 100) }));
     const groups = [...(way === "npc" ? npcGroups(fromNpc.map((p) => ({ id: p.it.id, qty: 1 }))) : []), ...matGroups(boughtItems(crafts, col, memo), col, memo)];
     const noWay = on.filter((p) => pieceVal(p).v == null);
-    const semis = semiHtml(craftedItems(crafts, col, memo));
+    const semis = semiHtml(craftedItems(crafts, col, memo), col, memo);
 
     const td = (p, k) => { const c = p.cost; return c[k] == null ? '<span class="p na">—</span>'
       : (c.est[k] ? estMark : "") + priceTag(k, c[k], false, c.inc[k] ? missStar : "", 0, false); };
