@@ -16,11 +16,10 @@
 
 const { createHash } = require("crypto");
 const History = require("../public/history.js");
+const { UPSTREAM, readHistory, writeHistory } = require("./_store.js");
 
-const UPSTREAM ="https://l2legacy-tools.pages.dev/market.json";
 const CDN_MAX_AGE = 600; // seconds the CDN serves the table without asking this function
 const STALE_WHILE_REVALIDATE = 86400;
-const HISTORY_FILE = "price-history.json";
 
 let cache = null; // { upstreamEtag, etag, body, saved } — survives between calls on a warm instance
 
@@ -53,12 +52,10 @@ function toApi(market, log, saved) {
 
 /** Adds the table to the stored history (once per version) and returns the whole history. Throws when it cannot be saved. */
 async function record(market) {
-  if (!process.env.BLOB_READ_WRITE_TOKEN && !process.env.BLOB_STORE_ID) throw new Error("no database connected");
-  const { get, put } = require("@vercel/blob");
   const prices = History.pricesOf(market);
   for (let attempt = 1; ; attempt++) {
-    const stored = await get(HISTORY_FILE, { access: "private", useCache: false });
-    const log = stored ? JSON.parse(await new Response(stored.stream).text()) : History.fromMarket(market);
+    const stored = await readHistory();
+    const log = stored ? stored.log : History.fromMarket(market);
     const prev = log.readings[log.readings.length - 1] || "";
     const posted = market.src.posted || market.src.updated;
     const same = History.sameAsLast(log, prices);
@@ -70,10 +67,7 @@ async function record(market) {
     }
     if (stored && !added) return log;
     try {
-      await put(HISTORY_FILE, JSON.stringify(log), {
-        access: "private", contentType: "application/json", cacheControlMaxAge: 60,
-        ...(stored ? { allowOverwrite: true, ifMatch: stored.blob.etag } : {}),
-      });
+      await writeHistory(log, stored?.etag);
       return log;
     } catch (e) {
       if (attempt >= 3) throw e; // another instance wrote first: read its version and try again

@@ -95,5 +95,17 @@
     };
   }
 
-  return { empty, addReading, sameAsLast, pricesOf, fromMarket, statsOf };
+  /** Prices of one item at every reading since it was first seen: [{ t, ms, buy, sell }, ...], oldest first. */
+  function seriesOf(log, name) {
+    const rows = log.items[name] || [], out = [];
+    let i = -1;
+    for (const t of log.readings) {
+      const ms = Date.parse(t);
+      while (i + 1 < rows.length && Date.parse(rows[i + 1][0]) <= ms) i++;
+      if (i >= 0) out.push({ t, ms, buy: rows[i][1], sell: rows[i][2] });
+    }
+    return out;
+  }
+
+  return { empty, addReading, sameAsLast, pricesOf, fromMarket, statsOf, seriesOf };
 });

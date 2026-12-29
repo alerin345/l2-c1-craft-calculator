@@ -21,7 +21,8 @@
     recipeById: new Map(),
     byProduct: new Map(), // productId -> [recipe]
     usedIn: new Map(),    // itemId -> Set(productId)
-    market: {},           // id -> {buy,sell,last,change,alias,stats: see history.js}
+    market: {},           // id -> {name,buy,sell,last,change,alias,stats: see history.js}
+    marketIds: new Map(), // name in the market table -> id
     overrides: load(LS_PRICES, {}), // id -> {buy?, sell?, shop?: bool}
     modes: load(LS_MODES, {}),      // id -> "buy" | "craft"
     opts: Object.assign({ count: 1, strategy: "auto", recipeCost: false, useShop: true }, load(LS_OPTS, {})),
@@ -502,6 +503,10 @@
       show("item");
     } else if (h === "#ceny") show("prices");
     else if (h === "#handel") show("trade");
+    else if (/^#historia(=|$)/.test(h)) {
+      try { hist.item = decodeURIComponent(h.slice(10)) || null; } catch { hist.item = null; }
+      show("history");
+    }
     else if (h === "#krysztaly") show("crystals");
     else if (h === "#sety") show("sets");
     else if (/^#set=/.test(h)) {
@@ -516,18 +521,19 @@
     if (toTop) window.scrollTo({ top: 0 });
     toTop = false;
   }
-  const VIEWS = ["start", "catalog", "item", "crystals", "sets", "set", "trade", "prices"];
-  const VIEW_TITLE = { start: "", catalog: "Itemy", crystals: "Kryształy", sets: "Sety", trade: "Handel", prices: "Ceny" };
+  const VIEWS = ["start", "catalog", "item", "crystals", "sets", "set", "trade", "history", "prices"];
+  const VIEW_TITLE = { start: "", catalog: "Itemy", crystals: "Kryształy", sets: "Sety", trade: "Handel", history: "Historia cen", prices: "Ceny" };
   function updateTabs() {
     const tab = { item: "catalog", set: "sets" }[state.view] || state.view;
     document.querySelectorAll(".tab").forEach((b) => (b.dataset.tab === tab ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
     const t = state.view === "item" ? state.recipeById.get(state.selected)?.name && itemName(state.recipeById.get(state.selected).productId)
-      : state.view === "set" ? armorSets().find((x) => x.id === setPageId)?.name : VIEW_TITLE[state.view];
+      : state.view === "set" ? armorSets().find((x) => x.id === setPageId)?.name
+      : state.view === "history" && state.marketIds.has(hist.item) ? itemName(state.marketIds.get(hist.item)) + ", historia ceny" : VIEW_TITLE[state.view];
     document.title = (t ? t + " · " : "") + "L2 C1 Craft Calculator";
   }
   const RENDER = {
     start: () => renderStart(), catalog: () => renderCatalog(), item: () => renderDetail(), crystals: () => renderCrystals(),
-    sets: () => renderSets(), set: () => renderSetPage(), trade: () => renderTrade(), prices: () => renderPrices(),
+    sets: () => renderSets(), set: () => renderSetPage(), trade: () => renderTrade(), history: () => renderHistory(), prices: () => renderPrices(),
   };
   function show(view) {
     state.view = view;
@@ -1433,7 +1439,7 @@
     for (const [sel, key, def] of [["#fee-buy", "feeBuy", 5], ["#fee-sell", "feeSell", 5], ["#trade-want", "tradeWant", 15]]) $(sel).value = state.opts[key] ?? def;
     $("#trade-sort").value = state.opts.tradeSort || "pick";
     const t = tradeRows();
-    const name = (r) => `<td class="rt-main"><div class="item-cell">${iconHtml(r.it)}<div><span class="item-name${state.byProduct.has(r.id) ? ` linkish" data-product="${r.id}` : ""}">${esc(r.it.name)}</span></div></div></td>`;
+    const name = (r) => `<td class="rt-main"><div class="item-cell">${iconHtml(r.it)}<div><span class="item-name${state.byProduct.has(r.id) ? ` linkish" data-product="${r.id}` : ""}">${esc(r.it.name)}</span>${state.market[r.id]?.name ? `<div class="town"><a href="${histHref(state.market[r.id].name)}">wykres ceny</a></div>` : ""}</div></div></td>`;
     const price = (r, col, label) => `<td class="num" data-label="${label}"><span class="editable" ${editAttrs(r.id, col)}>${fmt(marketPrice(r.id, col))}</span>${col === "sell" && r.sellAt < r.sell ? `<div class="town" title="Zwykła cena z ostatnich 14 dni. Z niej liczymy zysk.">zwykle ${fmt(r.sellAt)}</div>` : ""}</td>`;
     const num = (label, v, cls = "") => `<td class="num ${cls}" data-label="${label}">${v}</td>`;
     const gain = (r) => num("Zysk za szt.", `<b>${fmtSigned(r.net)}</b>`, r.net > 0 ? "pos" : "neg") + num("Marża", `${fmt(r.roi * 100, 1)}%`);
@@ -1461,6 +1467,214 @@
         t.craft.map((r) => `<tr>${name(r)}${num("Koszt", fmt(r.cost))}${price(r, "sell", "Sprzedaż")}${gain(r)}${demand(r)}</tr>`)))
       + (t.avoid.length ? `<details class="panel" data-fold="avoid" ${state.folds.has("avoid") ? "open" : ""}><summary><h2>Omijaj</h2><span class="muted small">${items_(t.avoid.length)}, które kuszą albo są popularne, ale nie zarabiają</span></summary>
         <div>${t.avoid.map((r) => `<div class="avoid">${iconHtml(r.it)}<div><b>${esc(r.it.name)}</b><div class="muted small">${r.why}</div></div></div>`).join("")}</div></details>` : "");
+  }
+
+  // ---------- price history (#historia, #historia=<name>) ----------
+  const HIST_API = "/api/history"; // everything recorded in the database (api/history.js)
+  const HIST_GAP = 4 * 86400000;   // no reading for longer: the line is dashed, the price in between is not known
+  const HIST_RANGES = [[14, "2 tygodnie"], [30, "Miesiąc"], [90, "3 miesiące"], [0, "Wszystko"]];
+  const HIST_COLS = [["sell", "Sprzedaż"], ["buy", "Skup"]];
+  const hist = { log: null, saved: false, loading: null, error: false, item: null, q: "" };
+
+  function loadHistory() {
+    const read = async () => {
+      try {
+        const r = await fetch(HIST_API, { signal: AbortSignal.timeout(8000) });
+        if (!r.ok) throw new Error(`${HIST_API} HTTP ${r.status}`);
+        const d = await r.json();
+        return { log: { readings: d.readings, items: d.items }, saved: d.saved };
+      } catch (e) {
+        console.warn("price history unavailable, using the short one from the table", e);
+        const r = await fetch(MARKET_URL, { signal: AbortSignal.timeout(8000) });
+        if (!r.ok) throw new Error(`${MARKET_URL} HTTP ${r.status}`);
+        return { log: PriceHistory.fromMarket(await r.json()), saved: false };
+      }
+    };
+    hist.error = false;
+    hist.loading = read().then((d) => Object.assign(hist, d), (e) => { console.error(e); hist.error = true; })
+      .then(() => { hist.loading = null; if (state.view === "history") { renderHistory(); updateTabs(); } });
+  }
+
+  const histHref = (name) => "#historia=" + encodeURIComponent(name);
+  const histDay = (t, more) => new Date(t).toLocaleDateString("pl-PL",
+    Object.assign({ day: "numeric", month: "short" }, String(t).length === 10 ? { timeZone: "UTC" } : {}, more));
+  /** Change in % over the points, by the offers (by the buy orders when there are none). */
+  function histChange(pts) {
+    const col = pts.some((p) => p.sell != null) ? "sell" : "buy";
+    const known = pts.filter((p) => p[col] != null);
+    return known.length > 1 && known[0][col] ? (known[known.length - 1][col] / known[0][col] - 1) * 100 : null;
+  }
+  const histRange = () => Number(state.opts.histRange ?? 30);
+  /** Points of one item in the chosen period. */
+  function histPoints(name) {
+    const all = PriceHistory.seriesOf(hist.log, name), days = histRange();
+    const end = Date.parse(hist.log.readings[hist.log.readings.length - 1]);
+    return days ? all.filter((p) => p.ms >= end - days * 86400000) : all;
+  }
+  const changeHtml = (ch) => (ch == null ? '<span class="muted">—</span>'
+    : `<span class="${ch >= 0.05 ? "pos" : ch <= -0.05 ? "neg" : "muted"}">${ch >= 0.05 ? "+" : ""}${fmt(ch, 1)}%</span>`);
+
+  /** Scales for a w × h plot. A nearly flat price stays nearly flat instead of filling the whole height. */
+  function histScale(pts, w, h) {
+    const vals = pts.flatMap((p) => [p.buy, p.sell]).filter((v) => v != null);
+    let lo = Math.min(...vals), hi = Math.max(...vals);
+    const pad = Math.max((hi - lo) * 0.08, hi * 0.1 - (hi - lo), 1) / 2;
+    lo = Math.max(0, lo - pad); hi += pad;
+    const t0 = pts[0].ms, span = pts[pts.length - 1].ms - t0;
+    return { lo, hi, t0, span, x: (ms) => (span ? ((ms - t0) / span) * w : w / 2), y: (v) => h - ((v - lo) / (hi - lo)) * h };
+  }
+  /** SVG paths of both prices: solid between readings, dashed where the table was not read for days. */
+  function histLines(pts, s) {
+    return HIST_COLS.slice().reverse().map(([col]) => {
+      let solid = "", gap = "", prev = null, drawn = false;
+      for (const p of pts) {
+        if (p[col] == null) { prev = null; continue; }
+        const at = `${s.x(p.ms).toFixed(1)} ${s.y(p[col]).toFixed(1)}`;
+        if (prev && p.ms - prev.ms > HIST_GAP) { gap += `M${prev.at}L${at}`; drawn = false; }
+        solid += prev && drawn ? `L${at}` : prev && p.ms - prev.ms <= HIST_GAP ? `M${prev.at}L${at}` : "";
+        drawn = !!prev && p.ms - prev.ms <= HIST_GAP;
+        prev = { ms: p.ms, at };
+      }
+      return (gap ? `<path class="hl ${col} gap" d="${gap}"/>` : "") + (solid ? `<path class="hl ${col}" d="${solid}"/>` : "");
+    }).join("");
+  }
+  const histKey = (col) => `<i class="hkey ${col}"></i>`;
+
+  function renderHistory() {
+    const names = hist.log ? Object.keys(hist.log.items).filter((n) => state.marketIds.has(n)) : [];
+    const one = names.includes(hist.item) ? hist.item : null;
+    $("#hist-search").classList.toggle("hidden", !!one);
+    $("#hist-sort").classList.toggle("hidden", !!one);
+    $("#hist-sort").value = state.opts.histSort || "name";
+    const readings = hist.log?.readings || [];
+    const days = readings.length ? (Date.parse(readings[readings.length - 1]) - Date.parse(readings[0])) / 86400000 : 0;
+    $("#hist-range").innerHTML = HIST_RANGES.filter(([d]) => !d || d < days || d === histRange()).map(([d, label]) =>
+      `<button class="chip-btn ${d === histRange() ? "active" : ""}" data-hist-range="${d}" aria-pressed="${d === histRange()}">${label}</button>`).join("");
+    $("#hist-note").textContent = readings.length
+      ? `${hist.saved ? "Dane z naszej bazy" : "Baza jest teraz niedostępna, więc to krótka historia z samej tabeli"}: ${readings.length} ${plural(readings.length, "odczyt", "odczyty", "odczytów")} tabeli od ${histDay(readings[0], { year: "numeric" })}, ostatni ${histDay(readings[readings.length - 1], { year: "numeric" })}. `
+        + "Sprzedaż to najtańsza oferta, skup to najwyższa oferta kupna. Linia przerywana: w tym czasie nie ma odczytów. Twoje własne ceny nie zmieniają wykresów."
+      : "";
+    if (!one) {
+      $("#hist-head").innerHTML = `<div class="page-head"><div><h1 class="h1">Historia cen</h1><p class="muted">Jak zmieniały się ceny na rynku. Kliknij item, żeby zobaczyć duży wykres.</p></div>
+        <div class="hlegend">${HIST_COLS.map(([c, l]) => `<span>${histKey(c)}${l}</span>`).join("")}</div></div>`;
+    }
+    if (!hist.log) {
+      if (!hist.loading && !hist.error) loadHistory();
+      $("#hist-body").innerHTML = hist.error
+        ? '<div class="panel">Nie udało się wczytać historii cen. <button class="btn" data-hist-retry>Spróbuj ponownie</button></div>'
+        : '<p class="panel muted">Wczytuję historię cen…</p>';
+      return;
+    }
+    if (one) renderHistoryItem(one, names); else renderHistoryList(names);
+  }
+
+  function renderHistoryList(names) {
+    const q = norm(hist.q), sort = state.opts.histSort || "name";
+    const rows = names.map((name) => {
+      const id = state.marketIds.get(name), pts = histPoints(name);
+      return { name, id, it: state.items[id], pts, ch: histChange(pts), demand: demandOf(id) };
+    }).filter((r) => r.pts.length && (!q || norm(`${r.it.name} ${r.name} ${state.market[r.id]?.alias || ""}`).includes(q)));
+    const by = { up: (r) => -(r.ch ?? -1e9), down: (r) => r.ch ?? 1e9, demand: (r) => -r.demand.score }[sort];
+    rows.sort((a, b) => (by ? by(a) - by(b) : 0) || a.it.name.localeCompare(b.it.name));
+    $("#hist-body").innerHTML = rows.length ? `<div class="cards-grid hist-grid">${rows.map((r) => {
+      const now = r.pts[r.pts.length - 1];
+      return `<a class="icard hcard" href="${histHref(r.name)}">
+        <span class="item-cell">${iconHtml(r.it)}<b>${esc(r.it.name)}</b></span>
+        ${r.pts.length > 1 ? `<svg viewBox="0 0 240 64" preserveAspectRatio="none" aria-hidden="true">${histLines(r.pts, histScale(r.pts, 240, 64))}</svg>` : '<span class="hempty muted small">Jeden odczyt w tym okresie</span>'}
+        <span class="hvals"><span><small>${histKey("sell")}Sprzedaż</small><b>${fmt(now.sell)}</b></span><span><small>${histKey("buy")}Skup</small><b>${fmt(now.buy)}</b></span>
+          <span><small>Zmiana</small>${changeHtml(r.ch)}</span></span></a>`;
+    }).join("")}</div>` : '<p class="panel muted">Brak itemów o takiej nazwie.</p>';
+  }
+
+  function renderHistoryItem(name, names) {
+    const id = state.marketIds.get(name), it = state.items[id], pts = histPoints(name), all = PriceHistory.seriesOf(hist.log, name);
+    const now = all[all.length - 1], d = demandOf(id);
+    const list = names.map((n) => [n, state.items[state.marketIds.get(n)].name]).sort((a, b) => a[1].localeCompare(b[1]));
+    $("#hist-head").innerHTML = `<div class="crumbs"><span><a href="#historia">Historia cen</a> / ${esc(it.name)}</span></div>
+      <div class="page-head hist-title"><div class="item-cell">${iconHtml(it, "lg")}<div><h1 class="h1">${esc(it.name)}</h1>
+        ${state.byProduct.has(id) ? `<span class="linkish" data-product="${id}">Zobacz koszt craftu</span>` : ""}</div></div>
+        <label class="inline-field">Pokaż inny item <select id="hist-pick">${list.map(([n, label]) => `<option value="${esc(n)}" ${n === name ? "selected" : ""}>${esc(label)}</option>`).join("")}</select></label></div>`;
+    const sells = pts.map((p) => p.sell).filter((v) => v != null);
+    const tile = (label, value, more = "") => `<div class="panel htile"><span class="muted small">${label}</span><b>${value}</b><span class="muted small">${more}</span></div>`;
+    const changes = all.map((p, i) => [p, all[i - 1]]).filter(([p, b]) => p.ms >= (pts[0]?.ms ?? Infinity) && (!b || b.sell !== p.sell || b.buy !== p.buy)).reverse();
+    const cell = (label, v, before) => `<td class="num" data-label="${label}">${fmt(v)}${before != null && v != null && before !== v && before ? `<div class="small">${changeHtml((v / before - 1) * 100)}</div>` : ""}</td>`;
+    $("#hist-body").innerHTML = `
+      <div class="htiles">
+        ${tile(histKey("sell") + "Sprzedaż teraz", fmt(now.sell), `w tym okresie ${changeHtml(histChange(pts))}`)}
+        ${tile(histKey("buy") + "Skup teraz", fmt(now.buy), now.buy && now.sell ? `${fmt((now.sell / now.buy - 1) * 100, 1)}% do sprzedaży` : "")}
+        ${tile("Sprzedaż w tym okresie", sells.length ? `${fmt(Math.min(...sells))} – ${fmt(Math.max(...sells))}` : "—", d.typSell ? `zwykle ${fmt(d.typSell)} (14 dni)` : "")}
+        ${tile("Popyt (szacunek)", `<span class="demand ${d.level}">${DEMAND[d.level]}</span>`, `sprzedaż w górę ${d.sold}×, skup ${d.wanted}× w 30 dni`)}
+      </div>
+      <section class="panel hchart-panel">
+        <div class="hlegend">${HIST_COLS.map(([c, l]) => `<span>${histKey(c)}${l}</span>`).join("")}</div>
+        <div class="hchart" id="hist-chart"></div>
+      </section>
+      <section><h2 class="hist-h2">Kiedy zmieniła się cena</h2>
+        ${changes.length ? `<div class="table-scroll"><table class="grid rtable" style="--cols:3"><thead><tr><th>Data</th><th class="num">Sprzedaż</th><th class="num">Skup</th></tr></thead>
+        <tbody>${changes.map(([p, b]) => `<tr><td data-label="Data">${histDay(p.t, { year: "numeric" })}${b ? "" : '<div class="muted small">pierwszy odczyt</div>'}</td>${cell("Sprzedaż", p.sell, b?.sell)}${cell("Skup", p.buy, b?.buy)}</tr>`).join("")}</tbody></table></div>`
+          : '<p class="panel muted">W tym okresie cena się nie zmieniła.</p>'}</section>`;
+    drawHistory($("#hist-chart"), pts, it.name);
+  }
+
+  /** Round values for the price axis. */
+  function niceTicks(lo, hi, n) {
+    const raw = (hi - lo) / n, p = 10 ** Math.floor(Math.log10(raw));
+    const step = Math.max(1, [1, 2, 5, 10].find((k) => k * p >= raw) * p), out = [];
+    for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) out.push(v);
+    return out;
+  }
+
+  /** The large chart, drawn in real pixels, with a readout that follows the pointer, a finger or the arrow keys. */
+  function drawHistory(box, pts, title) {
+    if (pts.length < 2) { box.innerHTML = '<p class="muted">W tym okresie jest za mało odczytów na wykres. Wybierz dłuższy okres.</p>'; return; }
+    const W = Math.max(260, box.clientWidth), H = W < 560 ? 250 : 340, left = 58, right = W < 560 ? 24 : 78, top = 12, bottom = 30;
+    const w = W - left - right, h = H - top - bottom, s = histScale(pts, w, h), last = pts[pts.length - 1];
+    const DAY = 86400000, step = Math.max(1, Math.ceil(s.span / DAY / Math.max(2, Math.floor(w / 90)))) * DAY;
+    let grid = niceTicks(s.lo, s.hi, 5).map((v) => `<line class="hgrid" x1="0" x2="${w}" y1="${s.y(v).toFixed(1)}" y2="${s.y(v).toFixed(1)}"/><text class="hax" x="-10" y="${(s.y(v) + 4).toFixed(1)}" text-anchor="end">${fmt(v)}</text>`).join("");
+    for (let t = Math.floor(last.ms / DAY) * DAY; t >= s.t0; t -= step) {
+      grid += `<text class="hax" x="${s.x(t).toFixed(1)}" y="${h + 22}" text-anchor="middle">${histDay(new Date(t).toISOString().slice(0, 10))}</text>`;
+    }
+    const apart = right > 60 && last.sell != null && last.buy != null && Math.abs(s.y(last.sell) - s.y(last.buy)) >= 16;
+    const ends = HIST_COLS.filter(([c]) => last[c] != null).map(([c, l]) => `<circle class="hdot ${c}" cx="${w}" cy="${s.y(last[c]).toFixed(1)}" r="4.5"/>`
+      + (apart ? `<text class="hend" x="${w + 11}" y="${(s.y(last[c]) + 4).toFixed(1)}">${l}</text>` : "")).join("");
+    box.innerHTML = `<svg width="${W}" height="${H}" tabindex="0" role="img" aria-label="Wykres ceny: ${esc(title)}. Strzałki w lewo i w prawo przechodzą po odczytach.">
+      <g transform="translate(${left} ${top})">${grid}${histLines(pts, s)}${ends}<g class="hcross" style="display:none"><line y1="0" y2="${h}"/>${HIST_COLS.map(([c]) => `<circle class="hdot ${c}" r="5"/>`).join("")}</g></g></svg>
+      <div class="htip" role="status" hidden></div>`;
+    const svg = $("svg", box), cross = $(".hcross", box), tip = $(".htip", box);
+    let at = -1;
+    const point = (i) => {
+      at = Math.min(pts.length - 1, Math.max(0, i));
+      const p = pts[at], x = s.x(p.ms);
+      cross.style.display = "";
+      $("line", cross).setAttribute("x1", x); $("line", cross).setAttribute("x2", x);
+      for (const [c] of HIST_COLS) {
+        const dot = $(".hdot." + c, cross);
+        dot.style.display = p[c] == null ? "none" : "";
+        if (p[c] != null) { dot.setAttribute("cx", x); dot.setAttribute("cy", s.y(p[c])); }
+      }
+      tip.innerHTML = `<div class="muted small">${histDay(p.t, { year: "numeric" })}</div>${HIST_COLS.map(([c, l]) => `<div>${histKey(c)}<b>${fmt(p[c])}</b> <span class="muted">${l}</span></div>`).join("")}`;
+      tip.hidden = false;
+      const tw = tip.offsetWidth, px = left + x;
+      tip.style.left = Math.max(0, px + 14 + tw > W ? px - 14 - tw : px + 14) + "px";
+    };
+    const hide = () => { at = -1; cross.style.display = "none"; tip.hidden = true; };
+    const follow = (e) => {
+      const x = e.clientX - svg.getBoundingClientRect().left - left;
+      let best = 0;
+      pts.forEach((p, i) => { if (Math.abs(s.x(p.ms) - x) < Math.abs(s.x(pts[best].ms) - x)) best = i; });
+      point(best);
+    };
+    svg.addEventListener("pointermove", follow);
+    svg.addEventListener("pointerdown", follow);
+    svg.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") hide(); }); // after a tap the readout stays
+    svg.addEventListener("focus", () => { if (at < 0 && svg.matches(":focus-visible")) point(pts.length - 1); });
+    svg.addEventListener("blur", hide);
+    svg.addEventListener("keydown", (e) => {
+      const to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: pts.length - 1 }[e.key];
+      if (to == null) return;
+      e.preventDefault();
+      point(to);
+    });
   }
 
   // ---------- crystallization view ----------
@@ -2186,6 +2400,10 @@
         save(LS_OPTS, state.opts); renderTrade();
       } else if (t.id === "trade-sort") {
         state.opts.tradeSort = t.value; save(LS_OPTS, state.opts); renderTrade();
+      } else if (t.id === "hist-sort") {
+        state.opts.histSort = t.value; save(LS_OPTS, state.opts); renderHistory();
+      } else if (t.id === "hist-pick") {
+        location.hash = histHref(t.value);
       } else if (t.id === "opt-recipe") {
         state.opts.recipeCost = t.checked; save(LS_OPTS, state.opts); invalidate(); renderDetail();
       } else if (t.id === "opt-shop") {
@@ -2225,6 +2443,22 @@
       qTimer = setTimeout(() => { catalog.q = e.target.value; renderCatalog(); }, 120);
     });
     $("#price-search").addEventListener("input", renderPrices);
+    $("#hist-search").addEventListener("input", (e) => { hist.q = e.target.value; renderHistory(); });
+    $("#view-history").addEventListener("click", (e) => {
+      const range = e.target.closest("[data-hist-range]");
+      if (range) {
+        state.opts.histRange = Number(range.dataset.histRange); save(LS_OPTS, state.opts); renderHistory();
+        $(`[data-hist-range="${range.dataset.histRange}"]`).focus();
+      } else if (e.target.closest("[data-hist-retry]")) { hist.error = false; renderHistory(); }
+    });
+    let hTimer, hWidth = innerWidth;
+    window.addEventListener("resize", () => { // the large chart is drawn in pixels
+      clearTimeout(hTimer);
+      hTimer = setTimeout(() => {
+        if (innerWidth !== hWidth && state.view === "history" && hist.item) renderHistory();
+        hWidth = innerWidth;
+      }, 150);
+    });
     $("#set-search").addEventListener("input", (e) => { setView.q = e.target.value; renderSets(); });
     let cqTimer;
     $("#cry-search").addEventListener("input", (e) => {
@@ -2368,10 +2602,11 @@
         id = "m:" + norm(p.name).replace(/ /g, "-");
         state.items[id] = { id, name: p.name, icon: scrollIcon(p.name) };
       }
-      state.market[id] = { buy: p.buy, sell: p.sell, last: p.last, change: p.change, alias: p.alias, stats: p.stats };
+      state.marketIds.set(p.name, id);
+      state.market[id] = { name: p.name, buy: p.buy, sell: p.sell, last: p.last, change: p.change, alias: p.alias, stats: p.stats };
     }
-    const live = prices.source === "l2legacy-tools", hist = prices.history;
-    if (hist?.readings) $("#trade-history").textContent = `Historia cen od ${new Date(hist.since).toLocaleDateString("pl-PL")}, ${hist.readings} ${plural(hist.readings, "odczyt", "odczyty", "odczytów")} tabeli.`;
+    const live = prices.source === "l2legacy-tools", since = prices.history;
+    if (since?.readings) $("#trade-history").textContent = `Historia cen od ${new Date(since.since).toLocaleDateString("pl-PL")}, ${since.readings} ${plural(since.readings, "odczyt", "odczyty", "odczytów")} tabeli.`;
     $("#meta").textContent = `Server ${prices.server} · ceny z ${prices.updated}${live ? "" : " (offline)"}`;
     $("#prices-meta").innerHTML = (live
       ? `Ceny z <a href="https://l2legacy-tools.pages.dev/#market" target="_blank" rel="noopener">l2legacy-tools.pages.dev</a>, aktualizacja ${esc(prices.updated)} (serwer sprawdza co 10 min, pobiera tylko po zmianie).`

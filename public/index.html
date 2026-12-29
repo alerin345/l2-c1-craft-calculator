@@ -38,6 +38,7 @@
         <a class="tab" href="#sety" data-tab="sets"><svg class="i" aria-hidden="true"><use href="#i-set"/></svg><span class="lg-only">Skompletuj set</span><span class="sm-only">Sety</span></a>
         <a class="tab" href="#krysztaly" data-tab="crystals"><svg class="i" aria-hidden="true"><use href="#i-cry"/></svg><span class="lg-only">Zdobądź kryształy</span><span class="sm-only">Kryształy</span></a>
         <a class="tab" href="#handel" data-tab="trade"><svg class="i" aria-hidden="true"><use href="#i-trade"/></svg><span class="lg-only">Handel</span><span class="sm-only">Handel</span></a>
+        <a class="tab" href="#historia" data-tab="history"><svg class="i" aria-hidden="true"><use href="#i-chart"/></svg><span class="lg-only">Historia cen</span><span class="sm-only">Historia</span></a>
         <a class="tab" href="#ceny" data-tab="prices"><svg class="i" aria-hidden="true"><use href="#i-price"/></svg><span class="lg-only">Popraw ceny</span><span class="sm-only">Ceny</span></a>
       </nav>
     </div>
@@ -53,6 +54,7 @@
     <symbol id="i-set" viewBox="0 0 24 24"><path d="M8 3l4 2 4-2 5 4-3 4v10H6V11L3 7z"/></symbol>
     <symbol id="i-cry" viewBox="0 0 24 24"><path d="M12 2l6 8-6 12L6 10z"/></symbol>
     <symbol id="i-trade" viewBox="0 0 24 24"><path d="M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 3v18h18M7 15l4-5 4 3 5-7"/></symbol>
     <symbol id="i-price" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/></symbol>
   </svg>
 
@@ -226,6 +228,23 @@
         5% od kupna i 5% od sprzedaży to opłaty, które przyjmuje tabela. Wpisz swoje, jeśli płacisz inaczej.
         Kliknij cenę, żeby ją poprawić. <span id="trade-history"></span>
       </p>
+    </section>
+
+    <!-- Price history: a chart per item (#historia), one item large (#historia=<name>) -->
+    <section id="view-history" class="view hidden">
+      <div id="hist-head"></div>
+      <div class="row-tools">
+        <div class="chips" id="hist-range" role="group" aria-label="Okres"></div>
+        <input id="hist-search" type="search" placeholder="Filtruj po nazwie" aria-label="Filtruj wykresy">
+        <select id="hist-sort" aria-label="Kolejność">
+          <option value="name">Alfabetycznie</option>
+          <option value="up">Najbardziej drożeją</option>
+          <option value="down">Najbardziej tanieją</option>
+          <option value="demand">Największy popyt</option>
+        </select>
+      </div>
+      <div id="hist-body" class="stack"></div>
+      <p class="muted small legend" id="hist-note"></p>
     </section>
 
     <!-- Prices (#ceny) -->
