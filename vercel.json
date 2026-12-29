@@ -3,6 +3,9 @@
   "buildCommand": "",
   "outputDirectory": "public",
   "cleanUrls": true,
+  "schedules": {
+    "record-prices": { "schedule": "0 * * * *", "path": "/api/prices", "requestMethod": "GET" }
+  },
   "headers": [
     {
       "source": "/data/(.*)",

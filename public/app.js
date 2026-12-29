@@ -21,7 +21,7 @@
     recipeById: new Map(),
     byProduct: new Map(), // productId -> [recipe]
     usedIn: new Map(),    // itemId -> Set(productId)
-    market: {},           // id -> {buy,sell,last,change,alias,moves: [buy changes, sell changes, readings]}
+    market: {},           // id -> {buy,sell,last,change,alias,stats: see history.js}
     overrides: load(LS_PRICES, {}), // id -> {buy?, sell?, shop?: bool}
     modes: load(LS_MODES, {}),      // id -> "buy" | "craft"
     opts: Object.assign({ count: 1, strategy: "auto", recipeCost: false, useShop: true }, load(LS_OPTS, {})),
@@ -1352,19 +1352,23 @@
   // ---------- trading (#handel) ----------
   const TRADE_MIN = 0.03; // a smaller margin is not worth the effort
   const TRADE_SPIKE = 2;  // asked this many times more than before: may be a single odd listing
-  const DEMAND = {
-    high: { label: "wysoki", weight: 1 }, mid: { label: "średni", weight: 0.6 },
-    few: { label: "mało danych", weight: 0.4 }, low: { label: "niski", weight: 0.2 },
-  };
+  const TRADE_FALL = -5;  // % in two weeks: the price may fall further before you resell
+  const DEMAND = { high: "wysoki", mid: "średni", few: "mało danych", low: "niski" };
   const tradeOpt = (key, def) => { const v = Number(state.opts[key] ?? def); return v >= 0 ? v / 100 : def / 100; };
 
-  /** Estimated demand: the table has no volumes, so it is how many items use it and how often its price moves. */
+  /**
+   * Estimated demand 0..1 from the price history (statsOf in history.js): how often the cheapest offers
+   * went up (someone probably bought the cheaper ones) and buy orders were outbid, and how many items need the material.
+   */
   function demandOf(id) {
     const used = state.usedIn.get(id)?.size || 0;
-    const [, moved, n] = state.market[id]?.moves || [0, 0, 0];
-    const pace = n > 1 ? moved / (n - 1) : 0;
-    const level = n < 6 && used < 9 ? "few" : used >= 40 && (pace >= 0.2 || !n) ? "high" : used >= 9 || pace >= 0.6 ? "mid" : "low";
-    return { level, used, moved, n };
+    const s = state.market[id]?.stats || { readings: 0, sold: 0, wanted: 0, typSell: null, trend: null };
+    const steps = Math.max(1, s.readings - 1);
+    // without real buy orders only the offers tell anything
+    const pace = Math.min(1, (s.wanted ? (s.sold + s.wanted) / 2 : s.sold) / steps / 0.5);
+    const score = used ? 0.5 * Math.min(1, Math.log2(1 + used) / 7) + 0.5 * pace : 0.75 * pace;
+    const few = s.readings < 6;
+    return Object.assign({}, s, { used, score: few ? score / 2 : score, level: few ? "few" : score >= 0.7 ? "high" : score >= 0.4 ? "mid" : "low" });
   }
   /** Material cost of crafting one `id` with skup prices; null when it cannot be crafted or a price is missing or estimated. */
   function matsCost(id, memo) {
@@ -1380,15 +1384,19 @@
       const it = state.items[id], buy = marketPrice(id, "buy"), sell = marketPrice(id, "sell");
       if (!it || !sell) continue;
       const m = state.market[id] || {}, own = state.overrides[id] || {};
-      const income = sell * (1 - fs), demand = demandOf(id), craft = matsCost(id, memo);
+      const demand = demandOf(id), craft = matsCost(id, memo);
+      // count on the usual offer when the current one is above it, unless buyers already pay that much;
+      // your own price is taken as it is
+      const sellAt = !("sell" in own) && demand.typSell > (buy || 0) ? Math.min(sell, demand.typSell) : sell;
+      const income = sellAt * (1 - fs);
       const row = (cost, more) => {
         const net = income - cost, roi = net / cost;
-        return Object.assign({ id, it, buy, sell, net, roi, demand, craft, max: income / (1 + fb),
-          pick: Math.min(roi, 0.3) * DEMAND[demand.level].weight }, more);
+        return Object.assign({ id, it, buy, sell, sellAt, net, roi, demand, craft, max: income / (1 + fb),
+          pick: Math.min(roi, 0.3) * demand.score * (demand.trend < TRADE_FALL ? 0.6 : 1) }, more);
       };
       const avoid = (why) => out.avoid.push(row((buy || sell) * (1 + fb), { why }));
-      if (!("sell" in own) && m.last && sell > TRADE_SPIKE * m.last) {
-        avoid(`Sprzedaż skoczyła z ${fmt(m.last)} na ${fmt(sell)}. To może być pojedyncza oferta.`);
+      if (!("sell" in own) && sell > TRADE_SPIKE * (demand.typSell || m.last || sell)) {
+        avoid(`Sprzedaż skoczyła z ${fmt(demand.typSell || m.last)} na ${fmt(sell)}. To może być pojedyncza oferta.`);
         continue;
       }
       if (craft != null) {
@@ -1396,13 +1404,17 @@
         if (c.roi >= TRADE_MIN) out.craft.push(c);
       }
       if (!buy) continue;
-      if (m.moves && m.moves[2] > 5 && !m.moves[0] && !m.moves[1] && !("sell" in own) && !("buy" in own)) {
-        avoid("Cena nie zmieniła się ani razu, więc raczej nikt tym nie handluje.");
+      if (demand.readings > 5 && !demand.sold && !demand.wanted && !("sell" in own) && !("buy" in own)) {
+        avoid("Przez 30 dni cena nie wzrosła ani razu, więc raczej nikt tym nie handluje.");
         continue;
       }
       // half of the NPC price is what the table holds until someone places a real order
       const unreal = !("buy" in own) && (evalItem(id, "buy", memo).low != null || (it.price && Math.abs(buy - it.price / 2) <= it.price * 0.02));
       if (unreal && buy < row(0).max) {
+        if (demand.readings > 5 && demand.sold < 2 && !("sell" in own)) {
+          avoid(`Oferta po ${fmt(sell)} wygląda kusząco, ale przez 30 dni cena wzrosła najwyżej raz. Nie widać, żeby ktoś kupował.`);
+          continue;
+        }
         const bid = income / (1 + want) / (1 + fb);
         out.bid.push(row(bid * (1 + fb), { bid }));
         continue;
@@ -1422,13 +1434,16 @@
     $("#trade-sort").value = state.opts.tradeSort || "pick";
     const t = tradeRows();
     const name = (r) => `<td class="rt-main"><div class="item-cell">${iconHtml(r.it)}<div><span class="item-name${state.byProduct.has(r.id) ? ` linkish" data-product="${r.id}` : ""}">${esc(r.it.name)}</span></div></div></td>`;
-    const price = (r, col, label) => `<td class="num" data-label="${label}"><span class="editable" ${editAttrs(r.id, col)}>${fmt(marketPrice(r.id, col))}</span></td>`;
+    const price = (r, col, label) => `<td class="num" data-label="${label}"><span class="editable" ${editAttrs(r.id, col)}>${fmt(marketPrice(r.id, col))}</span>${col === "sell" && r.sellAt < r.sell ? `<div class="town" title="Zwykła cena z ostatnich 14 dni. Z niej liczymy zysk.">zwykle ${fmt(r.sellAt)}</div>` : ""}</td>`;
     const num = (label, v, cls = "") => `<td class="num ${cls}" data-label="${label}">${v}</td>`;
     const gain = (r) => num("Zysk za szt.", `<b>${fmtSigned(r.net)}</b>`, r.net > 0 ? "pos" : "neg") + num("Marża", `${fmt(r.roi * 100, 1)}%`);
     const demand = (r) => {
       const d = r.demand;
-      const how = [d.used ? `w ${fmt(d.used)} ${plural(d.used, "itemie", "itemach", "itemach")}` : "", d.n > 1 ? `${d.moved} ${plural(d.moved, "zmiana", "zmiany", "zmian")} ceny` : ""].filter(Boolean).join(", ");
-      return `<td data-label="Popyt" class="rt-wide"><span class="demand ${d.level}">${DEMAND[d.level].label}</span><div class="town">${how}</div></td>`;
+      const how = [d.used ? `w ${fmt(d.used)} ${plural(d.used, "itemie", "itemach", "itemach")}` : "",
+        d.readings > 1 ? `sprzedaż w górę ${d.sold}×${d.wanted ? `, skup w górę ${d.wanted}×` : ""}` : ""].filter(Boolean).join(", ");
+      const tip = d.readings > 1 ? ` title="Z ${d.readings} odczytów tabeli w ostatnich 30 dniach. Sprzedaż w górę: tańsze oferty zniknęły, pewnie ktoś je kupił. Skup w górę: kupujący się przebijają."` : "";
+      const trend = d.trend && Math.abs(d.trend) >= 3 ? ` <span class="${d.trend > 0 ? "pos" : "neg"} small">cena ${d.trend > 0 ? "rośnie" : "spada"} ${fmt(Math.abs(d.trend), 1)}%</span>` : "";
+      return `<td data-label="Popyt" class="rt-wide"${tip}><span class="demand ${d.level}">${DEMAND[d.level]}</span>${trend}<div class="town">${how}</div></td>`;
     };
     const table = (heads, rows) => `<div class="table-scroll"><table class="grid rtable trade" style="--cols:3">
       <thead><tr><th>Item</th>${heads.map(([h, tip]) => `<th class="num"${tip ? ` title="${tip}"` : ""}>${h}</th>`).join("")}<th>Popyt</th></tr></thead><tbody>${rows.join("")}</tbody></table></div>`;
@@ -2233,11 +2248,12 @@
   // ---------- market prices ----------
   /**
    * Market table -> the prices.json shape the app uses. Accepts our /api/prices output
-   * ({updated, items: [{name, alias, buy, sell, last, change, moves}]}) or, without the API, the raw
+   * ({updated, items: [{name, alias, buy, sell, last, change, stats}]}) or, without the API, the raw
    * l2legacy-tools market.json (short keys, `src` header).
    */
   function convertMarket(m) {
     const raw = !!m.src;
+    const log = raw ? PriceHistory.fromMarket(m) : null; // without the API: the short history in the table
     const updated = raw ? m.src.updated : m.updated;
     const d = String(updated || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
     return {
@@ -2248,7 +2264,7 @@
         ? m.items.map((i) => ({
           name: i.n, alias: i.a, buy: i.b, sell: i.x, last: i.l,
           change: i.c != null ? Math.round(i.c * 10000) / 100 : null, // fraction -> %
-          moves: Array.isArray(i.h) ? [1, 2].map((k) => i.h.filter((x, n) => n && x[k] !== i.h[n - 1][k]).length).concat(i.h.length) : null,
+          stats: PriceHistory.statsOf(log, i.n),
         }))
         : m.items,
     };
@@ -2351,7 +2367,7 @@
         id = "m:" + norm(p.name).replace(/ /g, "-");
         state.items[id] = { id, name: p.name, icon: scrollIcon(p.name) };
       }
-      state.market[id] = { buy: p.buy, sell: p.sell, last: p.last, change: p.change, alias: p.alias, moves: p.moves };
+      state.market[id] = { buy: p.buy, sell: p.sell, last: p.last, change: p.change, alias: p.alias, stats: p.stats };
     }
     const live = prices.source === "l2legacy-tools";
     $("#meta").textContent = `Server ${prices.server} · ceny z ${prices.updated}${live ? "" : " (offline)"}`;

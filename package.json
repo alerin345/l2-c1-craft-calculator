@@ -1,0 +1,7 @@
+{
+  "name": "l2-c1-craft-calculator",
+  "private": true,
+  "dependencies": {
+    "@vercel/blob": "^3.0.1"
+  }
+}

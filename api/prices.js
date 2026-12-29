@@ -8,29 +8,30 @@
 //      Unchanged data answers 304 Not Modified with no body and the copy kept in memory is reused.
 //   3. Browsers revalidate with our own ETag and get a 304 when their copy is still current.
 // If upstream is down, the last good copy is served (stale) instead of an error.
+//
+// Every new version of the table is also added to the price history in the database (a JSON file in
+// a private Vercel Blob store, format in public/history.js). An hourly schedule in vercel.json calls
+// this endpoint, so changes are recorded without visitors too. If the database is not available, the
+// short history inside the upstream file is used instead and saving is tried again next time.
 
 const { createHash } = require("crypto");
+const History = require("../public/history.js");
 
 const UPSTREAM ="https://l2legacy-tools.pages.dev/market.json";
 const CDN_MAX_AGE = 600; // seconds the CDN serves the table without asking this function
 const STALE_WHILE_REVALIDATE = 86400;
+const HISTORY_FILE = "price-history.json";
 
-let cache = null; // { upstreamEtag, etag, body } — survives between calls on a warm instance
+let cache = null; // { upstreamEtag, etag, body, saved } — survives between calls on a warm instance
 
 /**
  * Maps the upstream table to our own shape with readable keys and only what the calculator uses
  * (no source/author info, icons, slugs, base price, ROI or price history):
- *   { updated: "YYYY-MM-DD", items: [{ name, alias?, buy, sell, last, change, moves }] }
+ *   { updated: "YYYY-MM-DD", items: [{ name, alias?, buy, sell, last, change, stats }] }
  * buy = MAX Buy, sell = MIN Sell, last = last deal, change = price change in %,
- * moves = how lively the price is, see movesOf().
+ * stats = how the item trades, from the price history (statsOf in public/history.js).
  */
-/** [times the buy price changed, times the sell price changed, readings] over the price history. */
-function movesOf(h) {
-  if (!Array.isArray(h)) return null;
-  const count = (k) => h.filter((x, i) => i && x[k] !== h[i - 1][k]).length;
-  return [count(1), count(2), h.length];
-}
-function toApi(market) {
+function toApi(market, log) {
   return {
     updated: market.src.updated,
     items: market.items.map((i) => {
@@ -40,7 +41,7 @@ function toApi(market) {
         sell: i.x ?? null,
         last: i.l ?? null,
         change: i.c != null ? Math.round(i.c * 10000) / 100 : null, // fraction -> %
-        moves: movesOf(i.h),
+        stats: History.statsOf(log, i.n),
       };
       if (i.a) item.alias = i.a;
       return item;
@@ -48,17 +49,55 @@ function toApi(market) {
   };
 }
 
+/** Adds the table to the stored history (once per version) and returns the whole history. */
+async function record(market) {
+  if (!process.env.BLOB_READ_WRITE_TOKEN && !process.env.BLOB_STORE_ID) return History.fromMarket(market);
+  const { get, put } = require("@vercel/blob");
+  const prices = History.pricesOf(market);
+  for (let attempt = 1; ; attempt++) {
+    const stored = await get(HISTORY_FILE, { access: "private", useCache: false });
+    const log = stored ? JSON.parse(await new Response(stored.stream).text()) : History.fromMarket(market);
+    const prev = log.readings[log.readings.length - 1] || "";
+    const posted = market.src.posted || market.src.updated;
+    const same = History.sameAsLast(log, prices);
+    // a new post with unchanged prices counts as a reading too, but not twice on one day
+    let added = false;
+    if (!same || posted.slice(0, 10) > prev.slice(0, 10)) {
+      added = History.addReading(log, posted, prices)
+        || (!same && History.addReading(log, new Date().toISOString(), prices)); // edited without a new date
+    }
+    if (stored && !added) return log;
+    try {
+      await put(HISTORY_FILE, JSON.stringify(log), {
+        access: "private", contentType: "application/json", cacheControlMaxAge: 60,
+        ...(stored ? { allowOverwrite: true, ifMatch: stored.blob.etag } : {}),
+      });
+      return log;
+    } catch (e) {
+      if (attempt >= 3) throw e; // another instance wrote first: read its version and try again
+    }
+  }
+}
+
 async function refresh() {
-  const headers = cache?.upstreamEtag ? { "If-None-Match": cache.upstreamEtag } : {};
+  const headers = cache?.saved && cache.upstreamEtag ? { "If-None-Match": cache.upstreamEtag } : {};
   const r = await fetch(UPSTREAM, { headers, signal: AbortSignal.timeout(8000) });
   if (r.status === 304 && cache) return cache;
   if (!r.ok) throw new Error(`upstream HTTP ${r.status}`);
   const market = await r.json();
   if (!market?.src || !Array.isArray(market.items)) throw new Error("unexpected upstream format");
-  const body = JSON.stringify(toApi(market));
+  let log, saved = true;
+  try {
+    log = await record(market);
+  } catch (e) {
+    console.error("price history not saved", e);
+    log = History.fromMarket(market);
+    saved = false;
+  }
+  const body = JSON.stringify(toApi(market, log));
   // ETag from the content itself, so any price change (even without a new "posted" date) is seen
   const etag = `"${createHash("sha1").update(body).digest("hex").slice(0, 20)}"`;
-  cache = { upstreamEtag: r.headers.get("etag"), etag, body };
+  cache = { upstreamEtag: r.headers.get("etag"), etag, body, saved };
   return cache;
 }
 
