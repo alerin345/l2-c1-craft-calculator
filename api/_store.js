@@ -8,9 +8,19 @@ const HISTORY_FILE = "price-history.json";
 /** The stored history as { log, etag }, null when nothing is stored yet. Throws when the database is not available. */
 async function readHistory() {
   if (!process.env.BLOB_READ_WRITE_TOKEN && !process.env.BLOB_STORE_ID) throw new Error("no database connected");
-  const { get } = require("@vercel/blob");
+  const { head, get, BlobNotFoundError } = require("@vercel/blob");
+  // The version for a conditional write must come from head(): the ETag of get() describes the
+  // download and does not match. It is read first, so a write in between is noticed when saving.
+  let etag;
+  try {
+    ({ etag } = await head(HISTORY_FILE));
+  } catch (e) {
+    if (e instanceof BlobNotFoundError) return null;
+    throw e;
+  }
   const stored = await get(HISTORY_FILE, { access: "private", useCache: false });
-  return stored ? { log: JSON.parse(await new Response(stored.stream).text()), etag: stored.blob.etag } : null;
+  if (!stored) throw new Error("the stored history could not be read");
+  return { log: JSON.parse(await new Response(stored.stream).text()), etag };
 }
 
 /** Saves the history; `etag` is the version it was read as (undefined for a new file). Throws when someone wrote in between. */
