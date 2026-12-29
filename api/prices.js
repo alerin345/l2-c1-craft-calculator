@@ -27,13 +27,15 @@ let cache = null; // { upstreamEtag, etag, body, saved } — survives between ca
 /**
  * Maps the upstream table to our own shape with readable keys and only what the calculator uses
  * (no source/author info, icons, slugs, base price, ROI or price history):
- *   { updated: "YYYY-MM-DD", items: [{ name, alias?, buy, sell, last, change, stats }] }
+ *   { updated: "YYYY-MM-DD", history: { since, readings, saved }, items: [{ name, alias?, buy, sell, last, change, stats }] }
  * buy = MAX Buy, sell = MIN Sell, last = last deal, change = price change in %,
+ * history = what the stats are based on; saved = whether it is in the database,
  * stats = how the item trades, from the price history (statsOf in public/history.js).
  */
-function toApi(market, log) {
+function toApi(market, log, saved) {
   return {
     updated: market.src.updated,
+    history: { since: log.readings[0] || null, readings: log.readings.length, saved },
     items: market.items.map((i) => {
       const item = {
         name: i.n,
@@ -49,9 +51,9 @@ function toApi(market, log) {
   };
 }
 
-/** Adds the table to the stored history (once per version) and returns the whole history. */
+/** Adds the table to the stored history (once per version) and returns the whole history. Throws when it cannot be saved. */
 async function record(market) {
-  if (!process.env.BLOB_READ_WRITE_TOKEN && !process.env.BLOB_STORE_ID) return History.fromMarket(market);
+  if (!process.env.BLOB_READ_WRITE_TOKEN && !process.env.BLOB_STORE_ID) throw new Error("no database connected");
   const { get, put } = require("@vercel/blob");
   const prices = History.pricesOf(market);
   for (let attempt = 1; ; attempt++) {
@@ -94,7 +96,7 @@ async function refresh() {
     log = History.fromMarket(market);
     saved = false;
   }
-  const body = JSON.stringify(toApi(market, log));
+  const body = JSON.stringify(toApi(market, log, saved));
   // ETag from the content itself, so any price change (even without a new "posted" date) is seen
   const etag = `"${createHash("sha1").update(body).digest("hex").slice(0, 20)}"`;
   cache = { upstreamEtag: r.headers.get("etag"), etag, body, saved };

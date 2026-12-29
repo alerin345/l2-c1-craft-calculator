@@ -2260,6 +2260,7 @@
       server: "Legacy",
       updated: d ? `${d[3]}.${d[2]}.${d[1]}` : updated,
       source: "l2legacy-tools",
+      history: raw ? { since: log.readings[0], readings: log.readings.length } : m.history,
       prices: raw
         ? m.items.map((i) => ({
           name: i.n, alias: i.a, buy: i.b, sell: i.x, last: i.l,
@@ -2369,7 +2370,8 @@
       }
       state.market[id] = { buy: p.buy, sell: p.sell, last: p.last, change: p.change, alias: p.alias, stats: p.stats };
     }
-    const live = prices.source === "l2legacy-tools";
+    const live = prices.source === "l2legacy-tools", hist = prices.history;
+    if (hist?.readings) $("#trade-history").textContent = `Historia cen od ${new Date(hist.since).toLocaleDateString("pl-PL")}, ${hist.readings} ${plural(hist.readings, "odczyt", "odczyty", "odczytów")} tabeli.`;
     $("#meta").textContent = `Server ${prices.server} · ceny z ${prices.updated}${live ? "" : " (offline)"}`;
     $("#prices-meta").innerHTML = (live
       ? `Ceny z <a href="https://l2legacy-tools.pages.dev/#market" target="_blank" rel="noopener">l2legacy-tools.pages.dev</a>, aktualizacja ${esc(prices.updated)} (serwer sprawdza co 10 min, pobiera tylko po zmianie).`
