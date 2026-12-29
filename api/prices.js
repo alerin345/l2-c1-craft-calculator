@@ -16,6 +16,7 @@
 
 const { createHash } = require("crypto");
 const History = require("../public/history.js");
+const PAST = require("./_past-prices.json"); // older tables, from pictures posted on Discord
 const { UPSTREAM, readHistory, writeHistory } = require("./_store.js");
 
 const CDN_MAX_AGE = 600; // seconds the CDN serves the table without asking this function
@@ -55,15 +56,17 @@ async function record(market) {
   const prices = History.pricesOf(market);
   for (let attempt = 1; ; attempt++) {
     const stored = await readHistory();
-    const log = stored ? stored.log : History.fromMarket(market);
+    const before = stored ? stored.log : History.fromMarket(market);
+    const log = History.withPast(before, PAST);
     const prev = log.readings[log.readings.length - 1] || "";
     const posted = market.src.posted || market.src.updated;
     const same = History.sameAsLast(log, prices);
     // a new post with unchanged prices counts as a reading too, but not twice on one day
-    let added = false;
+    let added = log !== before;
     if (!same || posted.slice(0, 10) > prev.slice(0, 10)) {
       added = History.addReading(log, posted, prices)
-        || (!same && History.addReading(log, new Date().toISOString(), prices)); // edited without a new date
+        || (!same && History.addReading(log, new Date().toISOString(), prices)) // edited without a new date
+        || added;
     }
     if (stored && !added) return log;
     try {
@@ -87,7 +90,7 @@ async function refresh() {
     log = await record(market);
   } catch (e) {
     console.error("price history not saved", e);
-    log = History.fromMarket(market);
+    log = History.withPast(History.fromMarket(market), PAST);
     saved = false;
   }
   const body = JSON.stringify(toApi(market, log, saved));

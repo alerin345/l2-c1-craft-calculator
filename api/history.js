@@ -5,6 +5,7 @@
 // Without the database the short history inside the upstream table is returned (saved: false).
 
 const History = require("../public/history.js");
+const PAST = require("./_past-prices.json");
 const { UPSTREAM, readHistory } = require("./_store.js");
 
 async function load() {
@@ -16,7 +17,7 @@ async function load() {
   }
   const r = await fetch(UPSTREAM, { signal: AbortSignal.timeout(8000) });
   if (!r.ok) throw new Error(`upstream HTTP ${r.status}`);
-  return { saved: false, ...History.fromMarket(await r.json()) };
+  return { saved: false, ...History.withPast(History.fromMarket(await r.json()), PAST) };
 }
 
 module.exports = async function handler(req, res) {

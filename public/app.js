@@ -1523,16 +1523,18 @@
     const t0 = pts[0].ms, span = pts[pts.length - 1].ms - t0;
     return { lo, hi, t0, span, x: (ms) => (span ? ((ms - t0) / span) * w : w / 2), y: (v) => h - ((v - lo) / (hi - lo)) * h };
   }
-  /** SVG paths of both prices: solid between readings, dashed where the table was not read for days. */
+  /** SVG paths of both prices: solid between readings, dashed where the price in between is not known. */
   function histLines(pts, s) {
     return HIST_COLS.slice().reverse().map(([col]) => {
-      let solid = "", gap = "", prev = null, drawn = false;
+      let solid = "", gap = "", prev = null, drawn = false, missed = false;
       for (const p of pts) {
-        if (p[col] == null) { prev = null; continue; }
+        if (p[col] == null) { missed = true; continue; }
         const at = `${s.x(p.ms).toFixed(1)} ${s.y(p[col]).toFixed(1)}`;
-        if (prev && p.ms - prev.ms > HIST_GAP) { gap += `M${prev.at}L${at}`; drawn = false; }
-        solid += prev && drawn ? `L${at}` : prev && p.ms - prev.ms <= HIST_GAP ? `M${prev.at}L${at}` : "";
-        drawn = !!prev && p.ms - prev.ms <= HIST_GAP;
+        const known = prev && !missed && p.ms - prev.ms <= HIST_GAP;
+        if (known) solid += drawn ? `L${at}` : `M${prev.at}L${at}`;
+        else if (prev) gap += `M${prev.at}L${at}`;
+        drawn = known;
+        missed = false;
         prev = { ms: p.ms, at };
       }
       return (gap ? `<path class="hl ${col} gap" d="${gap}"/>` : "") + (solid ? `<path class="hl ${col}" d="${solid}"/>` : "");
@@ -1552,7 +1554,7 @@
       `<button class="chip-btn ${d === histRange() ? "active" : ""}" data-hist-range="${d}" aria-pressed="${d === histRange()}">${label}</button>`).join("");
     $("#hist-note").textContent = readings.length
       ? `${hist.saved ? "Dane z naszej bazy" : "Baza jest teraz niedostępna, więc to krótka historia z samej tabeli"}: ${readings.length} ${plural(readings.length, "odczyt", "odczyty", "odczytów")} tabeli od ${histDay(readings[0], { year: "numeric" })}, ostatni ${histDay(readings[readings.length - 1], { year: "numeric" })}. `
-        + "Sprzedaż to najtańsza oferta, skup to najwyższa oferta kupna. Linia przerywana: w tym czasie nie ma odczytów. Twoje własne ceny nie zmieniają wykresów."
+        + "Sprzedaż to najtańsza oferta, skup to najwyższa oferta kupna. Linia przerywana: nie znamy ceny z tego czasu. Twoje własne ceny nie zmieniają wykresów."
       : "";
     if (!one) {
       $("#hist-head").innerHTML = `<div class="page-head"><div><h1 class="h1">Historia cen</h1><p class="muted">Jak zmieniały się ceny na rynku. Kliknij item, żeby zobaczyć duży wykres.</p></div>

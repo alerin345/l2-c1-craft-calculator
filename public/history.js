@@ -52,6 +52,24 @@
     return log;
   }
 
+  /**
+   * The log with older readings put in where they are missing: past = { "<day>": { "<name>": [buy, sell] } }.
+   * Days the log already has stay as they are. Returns the same log when there was nothing to add.
+   */
+  function withPast(log, past) {
+    const have = new Set(log.readings.map((t) => t.slice(0, 10)));
+    const add = Object.keys(past).filter((day) => !have.has(day));
+    if (!add.length) return log;
+    const known = {}; // reading -> [[name, buy, sell], ...]
+    for (const name of Object.keys(log.items)) {
+      for (const p of seriesOf(log, name)) (known[p.t] = known[p.t] || []).push([name, p.buy, p.sell]);
+    }
+    for (const day of add) known[day] = Object.entries(past[day]).map(([name, [buy, sell]]) => [name, buy, sell]);
+    const out = empty();
+    for (const t of [...log.readings, ...add].sort((a, b) => Date.parse(a) - Date.parse(b))) addReading(out, t, known[t] || []);
+    return out;
+  }
+
   /** Median of [value, weight] pairs. */
   function weightedMedian(pairs) {
     const list = pairs.filter(([v]) => v != null).sort((a, b) => a[0] - b[0]);
@@ -74,12 +92,14 @@
     const ms = (t) => Date.parse(t), end = ms(last(log.readings));
     const readings = log.readings.filter((t) => ms(t) >= ms(rows[0][0]) && ms(t) >= end - STATS_DAYS * DAY);
     let sold = 0, wanted = 0;
-    rows.forEach(([t, buy, sell], i) => {
-      if (!i || ms(t) < end - STATS_DAYS * DAY) return;
-      const [, b, s] = rows[i - 1];
-      if (s != null && sell > s) sold++;
-      if (b != null && buy > b) wanted++;
-    });
+    let b = null, s = null; // last known prices: some old readings have only the offers
+    for (const [t, buy, sell] of rows) {
+      if (ms(t) >= end - STATS_DAYS * DAY) {
+        if (s != null && sell > s) sold++;
+        if (b != null && buy > b) wanted++;
+      }
+      b = buy ?? b; s = sell ?? s;
+    }
     // offer at every recent reading, weighted by how long it stood; capped, as longer gaps are simply not known
     const recent = readings.filter((t) => ms(t) >= end - TYPICAL_DAYS * DAY).map((t, i, all) => {
       const row = last(rows.filter((r) => ms(r[0]) <= ms(t)));
@@ -107,5 +127,5 @@
     return out;
   }
 
-  return { empty, addReading, sameAsLast, pricesOf, fromMarket, statsOf, seriesOf };
+  return { empty, addReading, sameAsLast, pricesOf, fromMarket, withPast, statsOf, seriesOf };
 });
